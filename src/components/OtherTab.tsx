@@ -56,8 +56,17 @@ export function OtherTab({
   const totalDailyHours = (totalDailyMinutes / 60).toFixed(1);
 
   const handleReset = () => {
-    resetDemoData();
-    Alert.alert('NoteIn', t.resetConfirmMsg);
+    Alert.alert(t.resetConfirmTitle, t.resetConfirmAsk, [
+      { text: t.cancelBtn, style: 'cancel' },
+      {
+        text: t.settingResetData,
+        style: 'destructive',
+        onPress: () => {
+          resetDemoData();
+          Alert.alert('NoteIn', t.resetConfirmMsg);
+        },
+      },
+    ]);
   };
 
   return (

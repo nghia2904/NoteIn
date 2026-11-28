@@ -12,6 +12,7 @@ import {
 import { enUS, vi } from 'date-fns/locale';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,6 +21,7 @@ import {
   View,
 } from 'react-native';
 import { deleteEvent, getEventDates, listEvents, saveEvent } from '../api/schedule.api';
+import { parseHHMM } from '../engine/time';
 import { translations } from '../i18n/translations';
 import { useScheduleStore } from '../store/scheduleStore';
 import type { EventItem } from '../types/schedule';
@@ -28,11 +30,6 @@ function formatTimeInput(minutes: number): string {
   const h = Math.floor(minutes / 60) % 24;
   const m = minutes % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-}
-
-function parseTimeInput(value: string): number {
-  const [hours, minutes] = value.split(':').map(Number);
-  return (hours || 0) * 60 + (minutes || 0);
 }
 
 interface CalendarTabProps {
@@ -92,7 +89,11 @@ export function CalendarTab({ now, onDataChange }: CalendarTabProps) {
     const title = eventForm.title.trim();
     if (!title) return;
 
-    const startMin = parseTimeInput(eventForm.time);
+    const startMin = parseHHMM(eventForm.time);
+    if (startMin === null) {
+      Alert.alert(t.invalidTimeTitle, t.invalidTimeMsg);
+      return;
+    }
     const durationMin = Math.max(15, parseInt(eventForm.duration, 10) || 60);
 
     await saveEvent({

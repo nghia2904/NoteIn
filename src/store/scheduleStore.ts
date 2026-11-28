@@ -77,6 +77,7 @@ interface ScheduleState {
   lockScreenTransparency: LockScreenTransparency;
   wallpaperIndex: number;
   vehicleMaintenance: VehicleMaintenanceState | null;
+  androidWidgetEnabled: boolean;
   hasHydrated: boolean;
   setDailies: (dailies: DailyTemplate[]) => void;
   setEvents: (events: EventItem[]) => void;
@@ -88,6 +89,7 @@ interface ScheduleState {
   setLockScreenTransparency: (transparency: LockScreenTransparency) => void;
   setWallpaperIndex: (index: number) => void;
   setVehicleMaintenance: (maintenance: VehicleMaintenanceState | null) => void;
+  setAndroidWidgetEnabled: (enabled: boolean) => void;
   setHasHydrated: (hasHydrated: boolean) => void;
   resetDemoData: () => void;
 }
@@ -105,6 +107,7 @@ export const useScheduleStore = create<ScheduleState>()(
       lockScreenTransparency: 'ultra',
       wallpaperIndex: 0,
       vehicleMaintenance: null,
+      androidWidgetEnabled: true,
       hasHydrated: false,
       setDailies: (dailies) => set({ dailies }),
       setEvents: (events) => set({ events }),
@@ -123,6 +126,7 @@ export const useScheduleStore = create<ScheduleState>()(
       setLockScreenTransparency: (lockScreenTransparency) => set({ lockScreenTransparency }),
       setWallpaperIndex: (wallpaperIndex) => set({ wallpaperIndex }),
       setVehicleMaintenance: (vehicleMaintenance) => set({ vehicleMaintenance }),
+      setAndroidWidgetEnabled: (androidWidgetEnabled) => set({ androidWidgetEnabled }),
       setHasHydrated: (hasHydrated) => set({ hasHydrated }),
       resetDemoData: () => {
         const { language } = get();
@@ -130,7 +134,6 @@ export const useScheduleStore = create<ScheduleState>()(
           dailies: localizeDailies(initialDailies, language),
           events: localizeEvents(initialEvents, language),
           completions: {},
-          vehicleMaintenance: null,
         });
       },
     }),
@@ -156,6 +159,7 @@ export const useScheduleStore = create<ScheduleState>()(
         lockScreenTransparency: state.lockScreenTransparency,
         wallpaperIndex: state.wallpaperIndex,
         vehicleMaintenance: state.vehicleMaintenance,
+        androidWidgetEnabled: state.androidWidgetEnabled,
       }),
     },
   ),

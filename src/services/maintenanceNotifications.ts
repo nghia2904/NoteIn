@@ -7,6 +7,16 @@ const MONTHLY_ID = 'notein.maintenance.odo.monthly';
 const LEGACY_FOLLOW_UP_ID = 'notein.maintenance.odo.follow-up';
 const LEGACY_CHECK_IN_ID = 'notein.maintenance.odo.check-in';
 
+/** Hủy hai lịch nhắc ODO cũ (ngày 8 và hằng tuần) còn tồn tại từ bản trước.
+ *  Gọi khi app khởi động để không phụ thuộc vào việc người dùng có vào thiết lập xe hay không.
+ */
+export async function cancelLegacyOdoReminders(): Promise<void> {
+  await Promise.all([
+    Notifications.cancelScheduledNotificationAsync(LEGACY_FOLLOW_UP_ID).catch(() => {}),
+    Notifications.cancelScheduledNotificationAsync(LEGACY_CHECK_IN_ID).catch(() => {}),
+  ]);
+}
+
 async function ensureChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;
   await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
@@ -36,10 +46,7 @@ export async function scheduleMonthlyOdoReminders(): Promise<void> {
   const permission = permissions.granted ? permissions : await Notifications.requestPermissionsAsync();
   if (!permission.granted) return;
   await ensureChannel();
-  await Promise.all([
-    Notifications.cancelScheduledNotificationAsync(LEGACY_FOLLOW_UP_ID).catch(() => {}),
-    Notifications.cancelScheduledNotificationAsync(LEGACY_CHECK_IN_ID).catch(() => {}),
-  ]);
+  await cancelLegacyOdoReminders();
   await replace(MONTHLY_ID, {
     type: Notifications.SchedulableTriggerInputTypes.MONTHLY,
     day: 1,

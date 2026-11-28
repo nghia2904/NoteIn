@@ -26,7 +26,15 @@ import type { TimelineItem } from '../types/schedule';
 
 export default function HomeScreen() {
   const now = useNow();
-  const { language, theme, dailies, events, completions } = useScheduleStore();
+  const {
+    language,
+    theme,
+    dailies,
+    events,
+    completions,
+    hasHydrated,
+    setAndroidWidgetEnabled,
+  } = useScheduleStore();
   const isDark = theme === 'dark';
 
   const [activeTab, setActiveTab] = useState<MainTab>('daily');
@@ -54,15 +62,17 @@ export default function HomeScreen() {
   }, []);
 
   useEffect(() => {
-    if (Platform.OS !== 'android') return;
+    if (Platform.OS !== 'android' || !hasHydrated) return;
+    const state = useScheduleStore.getState();
+    if (!state.androidWidgetEnabled) return;
 
     let active = true;
     enableAndroidScheduleNotification(
-      dailies,
-      events,
-      completions,
+      state.dailies,
+      state.events,
+      state.completions,
       new Date(),
-      language,
+      state.language,
     )
       .then((enabled) => {
         if (active) setAndroidNotificationEnabled(enabled);
@@ -74,7 +84,7 @@ export default function HomeScreen() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [hasHydrated]);
 
   useEffect(() => {
     if (Platform.OS !== 'android' || !androidNotificationEnabled) return;
@@ -149,6 +159,7 @@ export default function HomeScreen() {
       if (androidNotificationEnabled) {
         await disableAndroidScheduleNotification();
         setAndroidNotificationEnabled(false);
+        setAndroidWidgetEnabled(false);
         return;
       }
 
@@ -160,6 +171,7 @@ export default function HomeScreen() {
         language,
       );
       setAndroidNotificationEnabled(enabled);
+      if (enabled) setAndroidWidgetEnabled(true);
       if (!enabled) {
         Alert.alert('NoteIn', translations[language].androidSchedulePermissionDenied);
       }

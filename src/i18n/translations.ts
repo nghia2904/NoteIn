@@ -21,7 +21,6 @@ export const translations = {
     lsAddNoteBtn: '+ Ghi chú',
     lsSelectedDateTitle: 'CHI TIẾT NGÀY ĐANG CHỌN',
     lsHiddenBanner: 'Đã ẩn lịch – Đang hiển thị hình nền & thông báo chuẩn',
-    lsUpcomingNotificationsHeader: 'THÔNG BÁO LỊCH BÀN (TRƯỚC 1 TUẦN)',
     lsNoUpcomingEvents: 'Không có sự kiện Lịch Bàn nào trong 7 ngày tới',
     lsOpenFullAppBtn: 'Chạm để mở App Quản Lý đầy đủ',
     lsBackToLockScreenBtn: 'Trải nghiệm Màn Hình Khóa',
@@ -73,7 +72,7 @@ export const translations = {
 
     // Calendar (Desk Calendar) Tab
     calendarHeaderTitle: 'Cuốn Lịch Để Bàn',
-    calendarHeaderSub: 'Tự động thông báo sự kiện trước 1 tuần',
+    calendarHeaderSub: 'Quản lý sự kiện theo ngày',
     todayBtn: 'Hôm nay',
     weekdays: ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'],
     eventsOnDate: 'Sự kiện ngày',
@@ -99,7 +98,7 @@ export const translations = {
     helpBtn: 'Trợ giúp',
     helpModalTitle: 'Hướng dẫn sử dụng NoteIn',
     helpModalBody:
-      '• Màn hình khóa: Có 3 chế độ (Lịch Daily, Lịch Bàn, Ẩn Lịch) thiết kế trong suốt để lộ hình nền khóa.\n• Thông báo thông minh: Chỉ thông báo cho sự kiện Lịch Bàn trước ngày diễn ra khoảng 1 tuần với tiêu đề "hh:mm dd/mm/yy(tiêu đề event)" và nội dung là mô tả sự kiện (không làm phiền bởi Lịch Daily).\n• App Quản Lý đầy đủ: Gồm 3 mục dưới đáy là Lịch ngày, Lịch bàn và Other.\n• Ngôn ngữ: Chuyển đổi đồng bộ giữa Tiếng Việt và Tiếng Anh trong mục Other.',
+      '• Lịch ngày: khung giờ lặp lại mỗi ngày, có tiến độ và cảnh báo trùng giờ.\n• Lịch bàn: sự kiện theo từng ngày.\n• Định Kỳ: theo dõi bảo dưỡng xe và nhắc nhập ODO hằng tháng.\n• Other: ngôn ngữ, giao diện, thông báo lịch hiện tại (Android) và thống kê.',
     closeBtn: 'Đóng',
 
     sectionGeneral: 'Cài đặt chung & Ngôn ngữ',
@@ -131,7 +130,11 @@ export const translations = {
     themeDark: 'Tối (Xanh Đêm)',
     settingManageDailies: 'Thêm khung giờ Daily mới',
     settingResetData: 'Khôi phục dữ liệu mẫu mặc định',
+    resetConfirmTitle: 'Khôi phục dữ liệu mẫu?',
+    resetConfirmAsk: 'Lịch ngày, sự kiện và trạng thái hoàn thành sẽ về dữ liệu mẫu. Dữ liệu bảo dưỡng xe được giữ nguyên.',
     resetConfirmMsg: 'Đã khôi phục dữ liệu mẫu theo ngôn ngữ hiện tại!',
+    invalidTimeTitle: 'Giờ không hợp lệ',
+    invalidTimeMsg: 'Nhập giờ dạng HH:mm (00:00–23:59), giờ bắt đầu và kết thúc phải khác nhau.',
 
     sectionReports: 'Báo cáo & Thống kê',
     reportDailyCompletion: 'Tỷ lệ hoàn thành Daily hôm nay',
@@ -159,7 +162,6 @@ export const translations = {
     lsAddNoteBtn: '+ Note',
     lsSelectedDateTitle: 'SELECTED DATE DETAILS',
     lsHiddenBanner: 'Schedule hidden – Showing wallpaper & standard notifications',
-    lsUpcomingNotificationsHeader: 'DESK CALENDAR ALERTS (WITHIN 1 WEEK)',
     lsNoUpcomingEvents: 'No Desk Calendar events within the next 7 days',
     lsOpenFullAppBtn: 'Tap to open Full Management App',
     lsBackToLockScreenBtn: 'Lock Screen Mode',
@@ -211,7 +213,7 @@ export const translations = {
 
     // Calendar (Desk Calendar) Tab
     calendarHeaderTitle: 'Desk Calendar',
-    calendarHeaderSub: 'Notifies events ~1 week in advance',
+    calendarHeaderSub: 'Manage events by date',
     todayBtn: 'Today',
     weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
     eventsOnDate: 'Events on',
@@ -237,7 +239,7 @@ export const translations = {
     helpBtn: 'Help',
     helpModalTitle: 'How to use NoteIn',
     helpModalBody:
-      '• Lock Screen: Features 3 modes (Daily Schedule, Desk Calendar, Hide Schedule) with minimalist transparent glass over your wallpaper.\n• Smart Notifications: Only notifies Desk Calendar events ~1 week in advance with title "hh:mm dd/mm/yy(event title)" and body as the event description (never spams Daily tasks).\n• Full Management App: 3 bottom tabs for Daily, Calendar, and Other.\n• Language: Switch seamlessly between Vietnamese and English in Other.',
+      '• Daily Schedule: recurring time slots with progress tracking and overlap alerts.\n• Desk Calendar: events by date.\n• Periodic: vehicle maintenance tracking with monthly ODO reminders.\n• Other: language, theme, Android schedule notification, and statistics.',
     closeBtn: 'Close',
 
     sectionGeneral: 'General & Language',
@@ -269,7 +271,11 @@ export const translations = {
     themeDark: 'Dark (Midnight)',
     settingManageDailies: 'Add New Daily Time Slot',
     settingResetData: 'Restore Default Demo Data',
+    resetConfirmTitle: 'Restore demo data?',
+    resetConfirmAsk: 'Daily schedule, events and completion history will be reset to demo data. Vehicle maintenance data is kept.',
     resetConfirmMsg: 'Default sample schedule restored in English!',
+    invalidTimeTitle: 'Invalid time',
+    invalidTimeMsg: 'Enter time as HH:mm (00:00–23:59); start and end must be different.',
 
     sectionReports: 'Reports & Statistics',
     reportDailyCompletion: "Today's Daily Completion",

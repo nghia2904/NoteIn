@@ -20,8 +20,7 @@ Tài liệu này mô tả **hành vi đang có trong mã nguồn hiện tại**.
 
 - Chưa có backend/API mạng. [schedule.api.ts](./src/api/schedule.api.ts) là lớp giao tiếp nội bộ hiện tại; các hàm đọc/ghi đều dùng Zustand trong bộ nhớ.
 - Dữ liệu được lưu bền vững bằng Zustand `persist`: dùng AsyncStorage trên native và localStorage trên web (có memory fallback khi web storage không dùng được).
-- Notification Android không được cập nhật bởi service/alarm nền; nội dung có thể cũ khi app đóng và được cập nhật lại khi mở app.
-- Chưa có luồng gửi push notification hay receiver/alarm Android để tự cập nhật notification khi app đóng, reboot hoặc đổi giờ.
+- Notification Android không được cập nhật bởi service nền; nội dung có thể cũ khi app đóng và được cập nhật lại khi mở app. Widget lịch hiện tại dùng AlarmManager để tự làm mới ở mốc bắt đầu/kết thúc lịch gần nhất kể cả khi app đóng; nhắc ODO bảo dưỡng dùng lịch tháng của hệ điều hành (expo-notifications MONTHLY trigger) và không cần alarm nền.
 - Không có đảm bảo notification luôn nằm trên màn hình khóa: người dùng/hệ điều hành có thể gỡ hoặc chặn notification.
 - `ToggleNoteInDailyIntent` và `SelectNoteInDateIntent` được định nghĩa trong plugin nhưng hiện chưa gắn vào giao diện widget. Chưa có luồng tương tác Live Activity ghi ngược dữ liệu vào Zustand.
 
@@ -94,6 +93,7 @@ src/
   engine/       Logic thuần để tạo timeline, xác định trạng thái, xung đột và giờ trống
   hooks/        Hook thời gian hiện tại
   i18n/         Chuỗi tiếng Việt/Anh và bản dịch dữ liệu mẫu
+  maintenance/  Kiểu dữ liệu, danh mục linh kiện, engine và form cho tính năng Bảo dưỡng xe
   services/     Tích hợp nền tảng: iOS Live Activity và Android notification
   store/        Zustand store dùng chung
   types/        Kiểu dữ liệu lịch và sự kiện

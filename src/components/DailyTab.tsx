@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { deleteDaily, saveDaily } from '../api/schedule.api';
 import { findFreeTimeSuggestions, getCurrentState } from '../engine/schedule';
+import { parseHHMM } from '../engine/time';
 import { type Language, translations } from '../i18n/translations';
 import { useScheduleStore } from '../store/scheduleStore';
 import type { DailyTemplate, TimelineItem } from '../types/schedule';
@@ -22,11 +23,6 @@ function formatTimeMinutes(value: number): string {
   const hours = Math.floor(value / 60) % 24;
   const minutes = value % 60;
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
-}
-
-function parseTimeInput(value: string): number {
-  const [hours, minutes] = value.split(':').map(Number);
-  return (hours || 0) * 60 + (minutes || 0);
 }
 
 function getSessionLabel(date: Date, lang: Language): string {
@@ -141,8 +137,12 @@ export function DailyTab({
     const title = dailyForm.title.trim();
     if (!title || !dailyForm.start || !dailyForm.end) return;
 
-    const startMin = parseTimeInput(dailyForm.start);
-    const endMin = parseTimeInput(dailyForm.end);
+    const startMin = parseHHMM(dailyForm.start);
+    const endMin = parseHHMM(dailyForm.end);
+    if (startMin === null || endMin === null || startMin === endMin) {
+      Alert.alert(t.invalidTimeTitle, t.invalidTimeMsg);
+      return;
+    }
     const durationMin =
       endMin > startMin ? endMin - startMin : endMin + 24 * 60 - startMin;
 

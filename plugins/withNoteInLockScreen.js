@@ -1184,10 +1184,11 @@ object NoteInLockScreenHelper {
     var active = false
     for (index in 0 until schedule.length()) {
       val item = schedule.optJSONObject(index) ?: continue
-      if (item.optInt("startMin") <= nowMin && item.optInt("endMin") > nowMin) {
+      val s = item.optInt("startMin")
+      if (s <= nowMin && item.optInt("endMin") > nowMin &&
+          (selected == null || s > selected.optInt("startMin"))) {
         selected = item
         active = true
-        break
       }
     }
     if (selected == null) {
@@ -1457,6 +1458,14 @@ object NoteInLockScreenHelper {
   fun dismissWidget(context: Context) {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     prefs.edit().putBoolean(KEY_ENABLED, false).apply()
+    val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val refreshPi = PendingIntent.getBroadcast(
+      context,
+      104,
+      Intent(context, NoteInLockScreenReceiver::class.java).apply { action = ACTION_REFRESH },
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    alarm.cancel(refreshPi)
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     nm.cancel(NOTIFICATION_ID)
   }
@@ -1495,7 +1504,9 @@ class NoteInLockScreenReceiver : BroadcastReceiver() {
         // Absorb stray tap on Lock Screen widget so app does not open
       }
       NoteInLockScreenHelper.ACTION_REFRESH -> {
-        NoteInLockScreenHelper.showOrUpdateWidget(context, payloadJson, null)
+        if (prefs.getBoolean(NoteInLockScreenHelper.KEY_ENABLED, false)) {
+          NoteInLockScreenHelper.showOrUpdateWidget(context, payloadJson, null)
+        }
       }
     }
   }

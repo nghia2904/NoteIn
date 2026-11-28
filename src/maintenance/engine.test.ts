@@ -3,7 +3,7 @@ import type { VehicleMaintenanceState } from './types';
 
 const now = new Date('2026-11-01T00:00:00.000Z');
 function configured(): VehicleMaintenanceState {
-  return { modelId: 'honda-air-blade', odo: 10_000, dustFlood: 'frequent', heavyLoad: 'frequent', configuredAt: now.toISOString(), lastOdoAt: now.toISOString(), odoHistory: [{ odo: 10_000, at: now.toISOString() }], defaultMonthlyKm: 1000, partStates: buildInitialPartStates('honda-air-blade', 10_000, { ENGINE_OIL: { source: 'exact', lastServiceOdo: 9_000 } }, 1000, { dustFlood: 'frequent', heavyLoad: 'frequent' }, now), skippedMonthKey: null };
+  return { modelId: 'honda-air-blade', odo: 10_000, dustFlood: 'frequent', heavyLoad: 'frequent', configuredAt: now.toISOString(), lastOdoAt: now.toISOString(), odoHistory: [{ odo: 10_000, at: now.toISOString() }], defaultMonthlyKm: 1000, partStates: buildInitialPartStates('honda-air-blade', 10_000, { ENGINE_OIL: { source: 'exact', lastServiceOdo: 9_000 } }, 1000, { dustFlood: 'frequent', heavyLoad: 'frequent' }, now) };
 }
 describe('vehicle maintenance engine', () => {
   const oil = { id: 'OIL', name: 'Oil', kind: 'REPLACE_KM' as const, intervalKm: 6000, severeKm: 3000 };

@@ -18,5 +18,5 @@ export function applyForm(previous: VehicleMaintenanceState | null, form: Mainte
   const setup = Object.fromEntries(Object.entries(form.setup).map(([id, item]) => [id, { source: item.source, lastServiceOdo: item.odo ? Number(item.odo) : undefined, ageRange: item.age }]));
   const partStates = buildInitialPartStates(form.modelId, odo, setup, defaultMonthlyKm, form, now);
   const retained = keepHistory && previous ? new Map(previous.partStates.map((part) => [part.partId, part])) : new Map();
-  return { modelId: form.modelId, odo, dustFlood: form.dustFlood, heavyLoad: form.heavyLoad, configuredAt: previous?.configuredAt ?? now.toISOString(), lastOdoAt: previous?.lastOdoAt ?? now.toISOString(), odoHistory: previous?.odo === odo ? previous.odoHistory : [{ odo, at: now.toISOString() }], defaultMonthlyKm, partStates: partStates.map((part) => retained.get(part.partId) ?? part), skippedMonthKey: previous?.skippedMonthKey ?? null };
+  return { modelId: form.modelId, odo, dustFlood: form.dustFlood, heavyLoad: form.heavyLoad, configuredAt: previous?.configuredAt ?? now.toISOString(), lastOdoAt: previous?.lastOdoAt ?? now.toISOString(), odoHistory: previous?.odo === odo ? previous.odoHistory : [{ odo, at: now.toISOString() }], defaultMonthlyKm, partStates: partStates.map((part) => retained.get(part.partId) ?? part) };
 }

@@ -13,12 +13,13 @@ Tài liệu này mô tả **hành vi đang có trong mã nguồn hiện tại**.
 - **Gợi ý giờ trống trên Android:** với khung Daily bị trùng, tìm tối đa ba giờ thay thế theo bước 15 phút trong khoảng 05:00–22:00. Gợi ý tính mọi Daily đang hoạt động và sự kiện của ngày đang xem; sự kiện ở ngày khác chưa được kiểm tra. Người dùng xác nhận trước khi mở form chỉnh sửa; đổi giờ Daily sẽ tác động mọi ngày lặp.
 - **Thông báo lịch hiện tại trên Android:** người dùng bật/tắt trong mục Other. Notification được làm mới khi app đang mở; trước khi xác nhận notification đã hiển thị, app thử đăng lại nếu hệ thống chưa trả về notification. Sau khi đã xác nhận hiển thị, nếu notification biến mất thì app coi đó là người dùng đã gỡ và không đăng lại.
 - **iOS Live Activity:** gửi lịch trong ngày từ JavaScript sang native iOS để hiển thị trên màn hình khóa và Dynamic Island. Live Activity có chế độ Daily và Calendar.
+- **Bảo dưỡng xe (mobile):** thiết lập xe, cập nhật ODO, theo dõi tình trạng linh kiện và nhận một lời nhắc nhập ODO vào ngày 1 hằng tháng. Tính năng này không có trên web.
 - **Web:** giao diện React Native Web có thể chạy bằng Expo. Phần native iOS Live Activity không có trên web.
 
 ### Những gì chưa được triển khai
 
 - Chưa có backend/API mạng. [schedule.api.ts](./src/api/schedule.api.ts) là lớp giao tiếp nội bộ hiện tại; các hàm đọc/ghi đều dùng Zustand trong bộ nhớ.
-- Chưa có lưu dữ liệu bền vững. Lịch, sự kiện và trạng thái hoàn thành khởi tạo từ dữ liệu mẫu và có thể mất khi app khởi động lại.
+- Dữ liệu được lưu bền vững bằng Zustand `persist`: dùng AsyncStorage trên native và localStorage trên web (có memory fallback khi web storage không dùng được).
 - Notification Android không được cập nhật bởi service/alarm nền; nội dung có thể cũ khi app đóng và được cập nhật lại khi mở app.
 - Chưa có luồng gửi push notification hay receiver/alarm Android để tự cập nhật notification khi app đóng, reboot hoặc đổi giờ.
 - Không có đảm bảo notification luôn nằm trên màn hình khóa: người dùng/hệ điều hành có thể gỡ hoặc chặn notification.
@@ -33,7 +34,7 @@ Tài liệu này mô tả **hành vi đang có trong mã nguồn hiện tại**.
 | Expo SDK `~58.0.24` | Nền tảng phát triển và chạy app native/web. |
 | React `^19.3.1`, React Native `0.88.1` | Component và giao diện đa nền tảng. |
 | Expo Router `~58.0.31` | Điều hướng dựa trên file trong `src/app/`. Entry được khai báo qua `expo-router/entry`. |
-| Zustand `^5.1.0` | State dùng chung của lịch, sự kiện, theme, ngôn ngữ và trạng thái hoàn thành. |
+| Zustand `^5.1.0` + AsyncStorage | State dùng chung được lưu bền vững cho lịch, sự kiện, theme, ngôn ngữ, trạng thái hoàn thành và bảo dưỡng xe. Native dùng AsyncStorage; web dùng localStorage. |
 | date-fns `^4.4.0` | Tính toán ngày/giờ, định dạng ngày và locale `vi`/`en`. |
 | `expo-blur` | Hiệu ứng kính mờ cho thanh tab dưới. |
 | `expo-status-bar`, `react-native-safe-area-context` | Status bar và safe area trên thiết bị. |
@@ -80,7 +81,7 @@ Android HomeScreen + Zustand data
             └─ Android notification channel + ongoing notification
 ```
 
-[`src/app/index.tsx`](./src/app/index.tsx) là màn hình chính, tự quản lý tab đang chọn và yêu cầu dữ liệu timeline. [`src/app/manage.tsx`](./src/app/manage.tsx) hiện chỉ redirect về `/`. [`App.tsx`](./App.tsx) ở root là template Expo cũ; entry thực tế lấy từ `expo-router/entry`.
+[`src/app/index.tsx`](./src/app/index.tsx) là màn hình chính, tự quản lý tab đang chọn và yêu cầu dữ liệu timeline. [`src/app/manage.tsx`](./src/app/manage.tsx) hiện chỉ redirect về `/`. Entry thực tế lấy từ `expo-router/entry`.
 
 ### Cấu trúc thư mục
 
@@ -126,7 +127,7 @@ Kiểu dữ liệu chính nằm trong [schedule.ts](./src/types/schedule.ts):
 - `selectedDate`, `language`, `theme`
 - Một số trường tùy chỉnh màn hình khóa (`lockScreenLayout`, `lockScreenTransparency`, `wallpaperIndex`)
 
-Store được tạo bằng Zustand `create(...)`, chưa dùng persistence middleware. [mock.ts](./src/data/mock.ts) cung cấp dữ liệu mặc định. Đổi ngôn ngữ sẽ đổi bản dịch của các mục mẫu đã biết; nội dung người dùng tự đặt không bị dịch.
+Store được tạo bằng Zustand `create(...)` kết hợp `persist`. Dữ liệu được ghi bằng AsyncStorage trên native, localStorage trên web và có memory fallback khi web storage không khả dụng. [mock.ts](./src/data/mock.ts) cung cấp dữ liệu mặc định. Đổi ngôn ngữ sẽ đổi bản dịch của các mục mẫu đã biết; nội dung người dùng tự đặt không bị dịch.
 
 [`src/api/schedule.api.ts`](./src/api/schedule.api.ts) là facade để component không thao tác trực tiếp với cấu trúc store. Các hàm được khai báo `async` để cung cấp interface dễ thay bằng backend sau này, nhưng hiện tại không thực hiện I/O mạng.
 

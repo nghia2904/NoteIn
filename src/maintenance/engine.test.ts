@@ -3,12 +3,12 @@ import {
   effectiveIntervalKm,
   effectiveUsageLevel,
   getPartSummaries,
+  monthlyKmEstimate,
   recordOdo,
   servicePart,
 } from './engine';
 import type { VehicleMaintenanceState } from './types';
 
-const MONTH_MS = (365.25 / 12) * 24 * 60 * 60 * 1000;
 const now = new Date('2026-11-01T00:00:00.000Z');
 
 function configured(): VehicleMaintenanceState {
@@ -40,6 +40,22 @@ describe('vehicle maintenance engine', () => {
     intervalKm: 6000,
     severeKm: 3000,
   };
+
+  it('distinguishes learned monthly distance from the configured fallback', () => {
+    const learned = monthlyKmEstimate([
+      { odo: 1000, at: '2026-01-01T00:00:00.000Z' },
+      { odo: 1500, at: '2026-01-08T00:00:00.000Z' },
+      { odo: 2000, at: '2026-01-22T00:00:00.000Z' },
+    ], 800);
+    const fallback = monthlyKmEstimate([
+      { odo: 1000, at: '2026-01-01T00:00:00.000Z' },
+      { odo: 1500, at: '2026-01-08T00:00:00.000Z' },
+      { odo: 2000, at: '2026-01-10T00:00:00.000Z' },
+    ], 800);
+
+    expect(learned).toEqual({ value: 1449, learned: true });
+    expect(fallback).toEqual({ value: 800, learned: false });
+  });
 
   it('chooses the more severe of the two conditions', () => {
     expect(effectiveUsageLevel({ dustFlood: 'light', heavyLoad: 'frequent' }))
@@ -148,6 +164,27 @@ describe('vehicle maintenance engine', () => {
     expect(summary?.remainingKm).toBeNull();
   });
 
+  it('reports full months overdue for time-only items', () => {
+    const state = configured();
+    const overdue = {
+      ...state,
+      partStates: state.partStates.map((part) => part.partId === 'COOLANT'
+        ? {
+          ...part,
+          lastServiceAt: new Date(
+            now.getTime() - 26 * (365.25 / 12) * 86_400_000,
+          ).toISOString(),
+          source: 'exact' as const,
+        }
+        : part),
+    };
+    const summary = getPartSummaries(overdue, now)
+      .find((part) => part.part.id === 'COOLANT');
+
+    expect(summary?.status).toBe('overdue');
+    expect(summary?.overMonths).toBe(2);
+  });
+
   it('warns at exactly 450 km remaining and not at 451 km', () => {
     const state = configured();
     const atWarningLimit = {
@@ -183,6 +220,7 @@ describe('vehicle maintenance engine', () => {
 
     expect(oilSummary?.status).toBe('overdue');
     expect(oilSummary?.remainingKm).toBe(-1);
+    expect(oilSummary?.overKm).toBe(1);
     expect(unknownSummary?.status).toBe('warning');
     expect(unknownSummary?.safetyNote).toContain('Chưa rõ lịch sử');
   });

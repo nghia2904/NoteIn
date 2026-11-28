@@ -12,7 +12,7 @@ import {
 import { getVehicleModel, vehicleModels } from '../maintenance/catalog';
 import {
   getPartSummaries,
-  learnedMonthlyKm,
+  monthlyKmEstimate,
   odoUpdatedDaysAgo,
   recordOdo,
   servicePart,
@@ -27,6 +27,7 @@ import {
   maintenanceToForm,
   parseOdo,
   removedPartNames,
+  validateForm,
   type SetupItem,
 } from '../maintenance/form';
 import { scheduleMonthlyOdoReminders } from '../services/maintenanceNotifications';
@@ -120,6 +121,9 @@ export function VehicleMaintenanceModal({
     () => maintenance ? getPartSummaries(maintenance) : [],
     [maintenance],
   );
+  const speed = maintenance
+    ? monthlyKmEstimate(maintenance.odoHistory, maintenance.defaultMonthlyKm)
+    : null;
   const showSetup = !maintenance || isEditing;
   const usageLabels: Record<UsageLevel, string> = {
     light: t.maintenanceUsageLight,
@@ -230,34 +234,22 @@ export function VehicleMaintenanceModal({
   };
 
   const finishSetup = () => {
+    const form = {
+      modelId,
+      odoText: setupOdoText,
+      monthlyKm,
+      dustFlood,
+      heavyLoad,
+      setup: Object.fromEntries(model.parts.map((part) => [part.id, setupFor(part.id)])),
+    };
+    const validationError = validateForm(form);
+    if (validationError) {
+      Alert.alert('Dữ liệu chưa hợp lệ', validationError);
+      return;
+    }
     const odo = parseOdo(setupOdoText);
-    const defaultMonthlyKm = Number(monthlyKm);
-    if (odo === null || !Number.isInteger(defaultMonthlyKm) || defaultMonthlyKm < 100) {
-      Alert.alert('Dữ liệu chưa hợp lệ', 'ODO và km/tháng phải là số nguyên hợp lệ.');
-      return;
-    }
-
-    if (model.parts.some((part) => {
-      const item = setupFor(part.id);
-      return item.source === 'estimated' && item.age === 'unknown';
-    })) {
-      Alert.alert(
-        t.maintenanceSetupAgeRequiredTitle,
-        t.maintenanceSetupAgeRequiredMessage,
-      );
-      return;
-    }
-
-    if (model.parts.some((part) => {
-      const item = setupFor(part.id);
-      if (item.source !== 'exact' || part.kind === 'TIME_ONLY') return false;
-      const serviceOdo = parseOdo(item.odo);
-      return serviceOdo === null || serviceOdo > odo;
-    })) {
-      Alert.alert(
-        'ODO bảo dưỡng chưa hợp lệ',
-        'Mốc chính xác phải là số km từ 0 đến ODO hiện tại.',
-      );
+    if (odo === null) {
+      Alert.alert('Dữ liệu chưa hợp lệ', 'ODO hiện tại phải là số nguyên không âm.');
       return;
     }
 
@@ -433,6 +425,8 @@ export function VehicleMaintenanceModal({
                         value={item.odo}
                         onChangeText={(value) => updateSetup(part.id, { odo: value })}
                       />
+                    ) : item.source === 'exact' ? (
+                      <Text style={styles.copy}>{t.maintenanceTimeOnlyRecent}</Text>
                     ) : item.source === 'estimated' ? (
                       <View style={styles.row}>
                         {ageOptions.map((age) => (
@@ -469,11 +463,8 @@ export function VehicleMaintenanceModal({
               </Text>
               <Text style={styles.copy}>
                 Cập nhật lần cuối: {odoUpdatedDaysAgo(maintenance)} ngày trước · tốc độ tính:{' '}
-                {learnedMonthlyKm(
-                  maintenance.odoHistory,
-                  maintenance.defaultMonthlyKm,
-                ).toLocaleString('vi-VN')} km/tháng{' '}
-                {maintenance.odoHistory.length >= 3 ? '(đã học từ ODO)' : '(mặc định)'}
+                {speed?.value.toLocaleString('vi-VN')} km/tháng{' '}
+                {speed?.learned ? '(đã học từ ODO)' : '(mặc định)'}
               </Text>
               <TextInput
                 style={styles.input}
@@ -498,19 +489,19 @@ export function VehicleMaintenanceModal({
                   && item.remainingMonths !== null
                   && item.remainingMonths >= item.part.intervalMonths - 1;
                 const overdueDetails: string[] = [];
-                if (item.remainingKm !== null && item.remainingKm < 0) {
+                if (item.overKm > 0) {
                   overdueDetails.push(
                     t.maintenanceOverdueKm.replace(
                       '{value}',
-                      Math.abs(item.remainingKm).toLocaleString('vi-VN'),
+                      item.overKm.toLocaleString('vi-VN'),
                     ),
                   );
                 }
-                if (item.remainingMonths !== null && item.remainingMonths < 0) {
+                if (item.overMonths > 0) {
                   overdueDetails.push(
                     t.maintenanceOverdueMonths.replace(
                       '{value}',
-                      Math.abs(item.remainingMonths).toLocaleString('vi-VN'),
+                      item.overMonths.toLocaleString('vi-VN'),
                     ),
                   );
                 }

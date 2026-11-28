@@ -59,6 +59,8 @@ export interface PartSummary {
   status: PartHealth;
   remainingKm: number | null;
   remainingMonths: number | null;
+  overKm: number;
+  overMonths: number;
   source: ServiceSource;
   safetyNote: string | null;
 }

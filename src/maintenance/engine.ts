@@ -12,6 +12,8 @@ import type {
 
 const MONTH_MS = (365.25 / 12) * 24 * 60 * 60 * 1000;
 const FALLBACK_MONTHLY_KM = 1000;
+const WARNING_KM = 450;
+const WARNING_MONTHS = 1;
 const AGE_MONTHS: Record<Exclude<ServiceAgeRange, 'unknown'>, number> = {
   'under-1': 0.5,
   '1-3': 2,
@@ -55,13 +57,31 @@ function elapsedMonths(at: string | null, now: Date): number {
 }
 
 export function learnedMonthlyKm(history: readonly OdoEntry[], fallback = FALLBACK_MONTHLY_KM): number {
-  if (history.length < 3) return fallback;
+  return monthlyKmEstimate(history, fallback).value;
+}
+
+export function monthlyKmEstimate(
+  history: readonly OdoEntry[],
+  fallback = FALLBACK_MONTHLY_KM,
+): { value: number; learned: boolean } {
+  if (history.length < 3) return { value: fallback, learned: false };
   const first = history[0];
   const last = history[history.length - 1];
   const days = (Date.parse(last.at) - Date.parse(first.at)) / 86_400_000;
-  if (!Number.isFinite(days) || days < 14 || last.odo < first.odo) return fallback;
-  return Math.max(100, Math.round(((last.odo - first.odo) / days) * 30.4375));
+  if (!Number.isFinite(days) || days < 14 || last.odo < first.odo) {
+    return { value: fallback, learned: false };
+  }
+  return {
+    value: Math.max(100, Math.round(((last.odo - first.odo) / days) * 30.4375)),
+    learned: true,
+  };
 }
+
+export type PartSetupInput = {
+  source: ServiceSource;
+  lastServiceOdo?: number;
+  ageRange?: ServiceAgeRange;
+};
 
 function estimatedDate(now: Date, ageMonths: number): string {
   return new Date(now.getTime() - ageMonths * MONTH_MS).toISOString();
@@ -70,11 +90,7 @@ function estimatedDate(now: Date, ageMonths: number): string {
 export function buildInitialPartStates(
   modelId: string,
   odo: number,
-  setup: Record<string, {
-    source: ServiceSource;
-    lastServiceOdo?: number;
-    ageRange?: ServiceAgeRange;
-  }>,
+  setup: Record<string, PartSetupInput>,
   defaultMonthlyKm = FALLBACK_MONTHLY_KM,
   factors: Pick<VehicleMaintenanceState, 'dustFlood' | 'heavyLoad'> = {
     dustFlood: 'light',
@@ -90,12 +106,13 @@ export function buildInitialPartStates(
   return model.parts.map((part) => {
     const input = setup[part.id] ?? { source: 'unknown' as const };
     if (input.source === 'exact' && input.lastServiceOdo !== undefined) {
-      const monthsAgo = Math.max(0, (odo - input.lastServiceOdo) / monthlyKm);
+      const lastServiceOdo = Math.min(Math.max(0, input.lastServiceOdo), odo);
+      const monthsAgo = Math.max(0, (odo - lastServiceOdo) / monthlyKm);
       return {
         partId: part.id,
-        lastServiceOdo: part.kind === 'TIME_ONLY' ? null : input.lastServiceOdo,
+        lastServiceOdo: part.kind === 'TIME_ONLY' ? null : lastServiceOdo,
         lastServiceAt: estimatedDate(now, monthsAgo),
-        wearKm: part.kind === 'TIME_ONLY' ? null : Math.max(0, odo - input.lastServiceOdo),
+        wearKm: part.kind === 'TIME_ONLY' ? null : odo - lastServiceOdo,
         source: 'exact',
       };
     }
@@ -176,8 +193,8 @@ function summary(
   const overdue = (remainingKm !== null && remainingKm <= 0)
     || (monthsRemaining !== null && monthsRemaining <= 0);
   const warning = state.source === 'unknown'
-    || (remainingKm !== null && remainingKm <= 450)
-    || (monthsRemaining !== null && monthsRemaining <= 1);
+    || (remainingKm !== null && remainingKm <= WARNING_KM)
+    || (monthsRemaining !== null && monthsRemaining <= WARNING_MONTHS);
   return {
     part,
     status: overdue ? 'overdue' : warning ? 'warning' : 'ok',
@@ -187,6 +204,10 @@ function summary(
     remainingMonths: monthsRemaining === null
       ? null
       : monthsRemaining < 0 ? Math.floor(monthsRemaining) : Math.ceil(monthsRemaining),
+    overKm: remainingKm !== null && remainingKm < 0 ? Math.round(-remainingKm) : 0,
+    overMonths: monthsRemaining !== null && monthsRemaining < 0
+      ? Math.floor(-monthsRemaining)
+      : 0,
     source: state.source,
     safetyNote: state.source === 'unknown'
       ? 'Chưa rõ lịch sử — nên kiểm tra ở lần ghé tiệm tới.'

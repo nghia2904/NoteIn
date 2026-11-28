@@ -1,5 +1,6 @@
 import { getVehicleModel } from './catalog';
 import { buildInitialPartStates, recordOdo } from './engine';
+import type { PartSetupInput } from './engine';
 import type {
   ServiceAgeRange,
   ServiceSource,
@@ -23,6 +24,18 @@ export type MaintenanceForm = {
 };
 
 const blank = (): SetupItem => ({ source: 'unknown', odo: '', age: 'unknown' });
+const AGE_VALUES: ServiceAgeRange[] = [
+  'under-1',
+  '1-3',
+  '3-6',
+  '6-12',
+  '1-2y',
+  'over-2y',
+  'unknown',
+];
+
+const storedAge = (age?: ServiceAgeRange): ServiceAgeRange =>
+  age && age !== 'unknown' && AGE_VALUES.includes(age) ? age : '1-3';
 
 export function parseOdo(text: string): number | null {
   if (!/^\d+$/.test(text)) return null;
@@ -38,7 +51,7 @@ export function maintenanceToForm(state: VehicleMaintenanceState): MaintenanceFo
     return [part.id, {
       source: item.source,
       odo: item.lastServiceOdo === null ? '' : String(item.lastServiceOdo),
-      age: item.source === 'estimated' ? item.ageRange ?? '1-3' : 'unknown',
+      age: item.source === 'estimated' ? storedAge(item.ageRange) : 'unknown',
     }];
   }));
   return {
@@ -73,6 +86,30 @@ export function removedPartNames(
     .map((part) => part.name);
 }
 
+export function validateForm(form: MaintenanceForm): string | null {
+  const model = getVehicleModel(form.modelId);
+  if (!model) return 'Không tìm thấy mẫu xe.';
+  const odo = parseOdo(form.odoText);
+  if (odo === null) return 'ODO hiện tại phải là số nguyên không âm.';
+  const monthlyKm = parseOdo(form.monthlyKm);
+  if (monthlyKm === null || monthlyKm < 100) {
+    return 'Km/tháng phải là số nguyên từ 100 trở lên.';
+  }
+  for (const part of model.parts) {
+    const item = form.setup[part.id] ?? blank();
+    if (item.source === 'exact' && part.kind !== 'TIME_ONLY') {
+      const lastServiceOdo = parseOdo(item.odo);
+      if (lastServiceOdo === null || lastServiceOdo > odo) {
+        return `${part.name}: ODO bảo dưỡng phải là số từ 0 đến ODO hiện tại.`;
+      }
+    }
+    if (item.source === 'estimated' && item.age === 'unknown') {
+      return `${part.name}: hãy chọn khoảng thời gian đã bảo dưỡng.`;
+    }
+  }
+  return null;
+}
+
 export function applyForm(
   previous: VehicleMaintenanceState | null,
   form: MaintenanceForm,
@@ -84,21 +121,8 @@ export function applyForm(
   if (odo === null || !Number.isInteger(defaultMonthlyKm) || defaultMonthlyKm < 100) {
     throw new Error('Dữ liệu chưa hợp lệ.');
   }
-
-  const model = getVehicleModel(form.modelId);
-  if (!model) throw new Error('Không tìm thấy mẫu xe.');
-  for (const part of model.parts) {
-    const item = form.setup[part.id] ?? blank();
-    if (item.source === 'estimated' && item.age === 'unknown') {
-      throw new Error('Hãy chọn khoảng thời gian đã sử dụng.');
-    }
-    if (item.source === 'exact' && part.kind !== 'TIME_ONLY') {
-      const lastServiceOdo = parseOdo(item.odo);
-      if (lastServiceOdo === null || lastServiceOdo > odo) {
-        throw new Error('ODO bảo dưỡng phải là số nguyên từ 0 đến ODO hiện tại.');
-      }
-    }
-  }
+  const error = validateForm(form);
+  if (error) throw new Error(error);
 
   if (
     previous
@@ -132,7 +156,7 @@ export function applyForm(
   }
 
   const prevForm = previous ? maintenanceToForm(previous) : null;
-  const setup = Object.fromEntries(Object.entries(form.setup).map(([id, item]) => [
+  const setup: Record<string, PartSetupInput> = Object.fromEntries(Object.entries(form.setup).map(([id, item]) => [
     id,
     {
       source: item.source,

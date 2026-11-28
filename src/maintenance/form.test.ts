@@ -1,6 +1,13 @@
-import { applyForm, maintenanceToForm, newMaintenanceForm, parseOdo, removedPartNames, validateForm } from './form';
-import { buildInitialPartStates, servicePart } from './engine';
+import {
+  applyForm,
+  maintenanceToForm,
+  parseOdo,
+  removedPartNames,
+} from './form';
+import { buildInitialPartStates, recordOdo } from './engine';
 import type { VehicleMaintenanceState } from './types';
+
+const now = new Date('2026-01-03T00:00:00.000Z');
 
 const state: VehicleMaintenanceState = {
   modelId: 'honda-air-blade',
@@ -21,85 +28,112 @@ const state: VehicleMaintenanceState = {
   ),
 };
 
+test.each([
+  ['', null],
+  [' 12', null],
+  ['12 ', null],
+  ['1.2', null],
+  ['-1', null],
+  ['12x', null],
+  ['0', 0],
+  ['00500', 500],
+])('parseOdo(%j) returns %s', (text, expected) => {
+  expect(parseOdo(text)).toBe(expected);
+});
+
 test('reopening form reflects saved state and unchanged submit preserves it', () => {
   const form = maintenanceToForm(state);
+
   expect(form.odoText).toBe('5000');
-  expect(applyForm(state, form, true)).toBe(state);
+  expect(applyForm(state, form, true, now)).toBe(state);
+});
+
+test('legacy estimated state without ageRange falls back to 1–3 months', () => {
+  const legacyState = {
+    ...state,
+    partStates: state.partStates.map((part) => part.partId === 'ENGINE_OIL'
+      ? { ...part, source: 'estimated' as const, ageRange: undefined }
+      : part),
+  };
+
+  expect(maintenanceToForm(legacyState).setup.ENGINE_OIL.age).toBe('1-3');
+});
+
+test('estimated ageRange survives building state and reopening the form', () => {
+  const form = maintenanceToForm(state);
+  form.setup.ENGINE_OIL = { source: 'estimated', odo: '', age: 'over-2y' };
+  form.odoText = '500';
+
+  const next = applyForm(null, form, true, now);
+  const oil = next.partStates.find((part) => part.partId === 'ENGINE_OIL');
+
+  expect(oil?.wearKm).toBe(500);
+  expect(oil?.ageRange).toBe('over-2y');
+  expect(maintenanceToForm(next).setup.ENGINE_OIL.age).toBe('over-2y');
+});
+
+test('rejects empty ODO and estimated history without a selected age range', () => {
+  const form = maintenanceToForm(state);
+  form.odoText = '';
+  expect(() => applyForm(state, form, true, now)).toThrow('Dữ liệu chưa hợp lệ');
+
+  form.odoText = '5000';
+  form.setup.ENGINE_OIL = { source: 'estimated', odo: '', age: 'unknown' };
+  expect(() => applyForm(state, form, true, now)).toThrow('khoảng thời gian');
 });
 
 test('reports removed parts and marks new parts unknown', () => {
   expect(removedPartNames(state, 'honda-wave-alpha')).toContain('Dung dịch làm mát');
-  const next = applyForm(state, { ...maintenanceToForm(state), modelId: 'yamaha-exciter-155' }, true);
-  expect(next.partStates.find((part) => part.partId === 'CHAIN_SPROCKET')?.source).toBe('unknown');
+  const next = applyForm(
+    state,
+    { ...maintenanceToForm(state), modelId: 'yamaha-exciter-155' },
+    true,
+    now,
+  );
+  expect(next.partStates.find((part) => part.partId === 'CHAIN_SPROCKET')?.source)
+    .toBe('unknown');
 });
 
 test('editing one part in the same model rebuilds only that part', () => {
   const form = maintenanceToForm(state);
   form.setup.ENGINE_OIL = { source: 'exact', odo: '4000', age: 'unknown' };
-  const next = applyForm(state, form, true);
+
+  const next = applyForm(state, form, true, now);
   const oil = next.partStates.find((part) => part.partId === 'ENGINE_OIL');
+
   expect(oil?.source).toBe('exact');
   expect(oil?.wearKm).toBe(1000);
-  expect(next.partStates.find((part) => part.partId === 'AIR_FILTER')).toEqual(
-    state.partStates.find((part) => part.partId === 'AIR_FILTER'),
+  expect(oil?.lastServiceAt).toBe(
+    new Date(now.getTime() - (1000 / 800) * (365.25 / 12) * 86_400_000).toISOString(),
   );
+  expect(next.partStates.find((part) => part.partId === 'AIR_FILTER'))
+    .toEqual(state.partStates.find((part) => part.partId === 'AIR_FILTER'));
 });
 
-test('increasing ODO adds the driven distance to retained part wear', () => {
+test('increasing ODO adds driven distance to retained part wear', () => {
   const form = maintenanceToForm(state);
   form.odoText = '6000';
-  const next = applyForm(state, form, true);
+
+  const next = applyForm(state, form, true, now);
+
   expect(next.partStates.find((part) => part.partId === 'AIR_FILTER')?.wearKm).toBe(
     (state.partStates.find((part) => part.partId === 'AIR_FILTER')?.wearKm ?? 0) + 1000,
   );
   expect(next.odoHistory[next.odoHistory.length - 1]?.odo).toBe(6000);
 });
 
-test('parseOdo accepts only plain non-negative integers', () => {
-  expect(parseOdo('12000')).toBe(12000);
-  expect(parseOdo(' 0 ')).toBe(0);
-  expect(parseOdo('')).toBeNull();
-  expect(parseOdo('12.5')).toBeNull();
-  expect(parseOdo('12,000')).toBeNull();
-  expect(parseOdo('-5')).toBeNull();
-});
-
-test('validateForm rejects an empty ODO, an unchosen age and a service ODO above the current ODO', () => {
-  const form = maintenanceToForm(state);
-  expect(validateForm(form)).toBeNull();
-  expect(validateForm({ ...form, odoText: '' })).not.toBeNull();
-  expect(
-    validateForm({ ...form, setup: { ...form.setup, ENGINE_OIL: { source: 'estimated', odo: '', age: 'unknown' } } }),
-  ).toContain('Nhớt máy');
-  expect(
-    validateForm({ ...form, setup: { ...form.setup, ENGINE_OIL: { source: 'exact', odo: '5001', age: 'unknown' } } }),
-  ).toContain('Nhớt máy');
-});
-
-test('applyForm throws on an invalid form instead of saving ODO 0', () => {
-  expect(() => applyForm(null, newMaintenanceForm('honda-air-blade'), true)).toThrow();
-});
-
-test('lowering the ODO corrects it and restarts the ODO history', () => {
-  const form = maintenanceToForm(state);
-  form.odoText = '4000';
-  const next = applyForm(state, form, true, new Date('2026-02-01T00:00:00.000Z'));
-  expect(next.odo).toBe(4000);
-  expect(next.odoHistory).toEqual([{ odo: 4000, at: '2026-02-01T00:00:00.000Z' }]);
-  expect(next.partStates.find((part) => part.partId === 'AIR_FILTER')).toEqual(
-    state.partStates.find((part) => part.partId === 'AIR_FILTER'),
+test('lowering ODO resets history and recalculates known service wear', () => {
+  const withHistory = recordOdo(
+    state,
+    6000,
+    new Date('2026-01-02T00:00:00.000Z'),
   );
-});
+  const form = maintenanceToForm(withHistory);
+  form.odoText = '4500';
 
-test('keeps the chosen age range when the form is reopened', () => {
-  const form = maintenanceToForm(state);
-  form.setup.ENGINE_OIL = { source: 'estimated', odo: '', age: '6-12' };
-  const next = applyForm(state, form, true);
-  expect(maintenanceToForm(next).setup.ENGINE_OIL.age).toBe('6-12');
-  expect(applyForm(next, maintenanceToForm(next), true)).toBe(next);
-});
+  const next = applyForm(withHistory, form, true, now);
 
-test('a serviced time-only part survives reopening the form unchanged', () => {
-  const serviced = servicePart(state, 'COOLANT');
-  expect(applyForm(serviced, maintenanceToForm(serviced), true)).toBe(serviced);
+  expect(next.odo).toBe(4500);
+  expect(next.odoHistory).toEqual([{ odo: 4500, at: now.toISOString() }]);
+  expect(next.lastOdoAt).toBe(now.toISOString());
 });

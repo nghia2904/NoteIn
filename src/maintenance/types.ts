@@ -1,6 +1,13 @@
 export type PartKind = 'REPLACE_KM' | 'CHECK_KM' | 'TIME_ONLY';
 export type ServiceSource = 'exact' | 'estimated' | 'unknown';
-export type ServiceAgeRange = 'under-1' | '1-3' | '3-6' | '6-12' | '1-2y' | 'over-2y' | 'unknown';
+export type ServiceAgeRange =
+  | 'under-1'
+  | '1-3'
+  | '3-6'
+  | '6-12'
+  | '1-2y'
+  | 'over-2y'
+  | 'unknown';
 export type UsageLevel = 'light' | 'occasional' | 'frequent';
 
 export interface MaintenancePart {
@@ -30,7 +37,6 @@ export interface PartState {
   lastServiceAt: string | null;
   wearKm: number | null;
   source: ServiceSource;
-  /** Mốc tuổi người dùng đã chọn khi source = 'estimated'. */
   ageRange?: ServiceAgeRange;
 }
 
@@ -53,10 +59,6 @@ export interface PartSummary {
   status: PartHealth;
   remainingKm: number | null;
   remainingMonths: number | null;
-  /** Số km đã vượt hạn (0 nếu chưa vượt hoặc không theo dõi km). */
-  overKm: number;
-  /** Số tháng tròn đã vượt hạn (0 nếu chưa vượt đủ 1 tháng). */
-  overMonths: number;
   source: ServiceSource;
   safetyNote: string | null;
 }

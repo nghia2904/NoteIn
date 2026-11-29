@@ -23,9 +23,6 @@ export function PeriodicTab() {
     <View style={[styles.root, dark && styles.rootDark]}>
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={[styles.title, dark && styles.textDark]}>Định Kỳ</Text>
-        <Text style={[styles.subtitle, dark && styles.subDark]}>
-          Một chỗ cho các việc cần theo dõi lặp lại — xe, sức khỏe và nhiều hơn nữa.
-        </Text>
 
         <Pressable
           onPress={() => setMaintenanceVisible(true)}
@@ -40,8 +37,8 @@ export function PeriodicTab() {
             </Text>
             <Text style={[styles.cardSub, dark && styles.subDark]}>
               {vehicleMaintenance
-                ? `ODO ${vehicleMaintenance.odo.toLocaleString('vi-VN')} km · chạm để cập nhật & xem hạn`
-                : 'Chọn loại xe, nhập số km hiện tại và bật nhắc hẹn thông minh'}
+                ? `${vehicleMaintenance.odo.toLocaleString('vi-VN')} km`
+                : 'Chưa thiết lập'}
             </Text>
           </View>
           <Text style={styles.chevron}>›</Text>
@@ -49,9 +46,7 @@ export function PeriodicTab() {
 
         <View style={[styles.coming, dark && styles.cardDark]}>
           <Text style={[styles.cardTitle, dark && styles.textDark]}>Sức khỏe</Text>
-          <Text style={[styles.cardSub, dark && styles.subDark]}>
-            Sắp có: theo dõi các việc định kỳ cho sức khỏe.
-          </Text>
+          <Text style={[styles.cardSub, dark && styles.subDark]}>Sắp có</Text>
         </View>
       </ScrollView>
 

@@ -6,10 +6,10 @@ import type {
 } from './types';
 
 export const PART_CATEGORY_TITLES: Record<PartCategoryId, string> = {
-  engine: '1. Hệ thống truyền động & Động cơ',
-  intake_cooling: '2. Hệ thống nạp khí & Làm mát',
-  brake_tire_chassis: '3. Hệ thống phanh, Lốp & Khung gầm',
-  fuel_electric: '4. Hệ thống phun xăng & Điện tử',
+  engine: '1. Truyền động & Động cơ',
+  intake_cooling: '2. Nạp khí & Làm mát',
+  brake_tire_chassis: '3. Phanh, Lốp & Khung gầm',
+  fuel_electric: '4. Phun xăng & Điện tử',
 };
 
 export const PART_CATEGORY_ORDER: PartCategoryId[] = [
@@ -32,7 +32,7 @@ const sharedIntakeBrakeFuelParts: MaintenancePart[] = [
     maxIntervalKm: 15000,
     severeKm: 8000,
     guideNote:
-      'Vệ sinh/kiểm tra mỗi 5.000 km, thay mới sau 10.000 – 15.000 km (tuyệt đối không rửa lọc gió giấy dầu bằng nước).',
+      'Ngăn bụi bẩn vào buồng đốt, tránh thiếu khí nạp làm đóng muội than và yếu máy (không rửa lọc giấy dầu bằng nước).',
   },
   {
     id: 'COOLANT',
@@ -45,7 +45,7 @@ const sharedIntakeBrakeFuelParts: MaintenancePart[] = [
     intervalMonths: 12,
     maxIntervalMonths: 24,
     guideNote:
-      'Kiểm tra mức nước phụ định kỳ; thay mới toàn bộ sau 15.000 – 20.000 km hoặc 1 – 2 năm để tránh quá nhiệt lột dên, xước lòng xy-lanh.',
+      'Giải nhiệt động cơ, ngăn quá nhiệt gây bó máy, lột dên hoặc xước lòng xy-lanh.',
   },
 
   // 3. Hệ thống phanh, Lốp & Khung gầm
@@ -57,7 +57,8 @@ const sharedIntakeBrakeFuelParts: MaintenancePart[] = [
     intervalKm: 5000,
     maxIntervalKm: 5000,
     severeKm: 3500,
-    guideNote: 'Kiểm tra độ mòn má phanh đĩa hoặc bố thắng đùm mỗi 5.000 km.',
+    guideNote:
+      'Đảm bảo lực phanh an toàn, tránh mòn trơ kim loại làm xước đĩa hoặc đùm phanh.',
   },
   {
     id: 'BRAKE_FLUID',
@@ -70,7 +71,7 @@ const sharedIntakeBrakeFuelParts: MaintenancePart[] = [
     intervalMonths: 24,
     maxIntervalMonths: 24,
     guideNote:
-      'Thay mới dầu phanh sau 15.000 – 20.000 km hoặc 2 năm để tránh mất lực phanh do dầu ngậm nước.',
+      'Truyền áp suất phanh chính xác, tránh mất lực phanh do dầu cũ bị ngậm nước.',
   },
   {
     id: 'TIRE',
@@ -81,7 +82,7 @@ const sharedIntakeBrakeFuelParts: MaintenancePart[] = [
     maxIntervalKm: 20000,
     severeKm: 12000,
     guideNote:
-      'Kiểm tra áp suất lốp 1–2 tuần/lần. Thay lốp khi gai mòn tới chỉ báo TWI, cao su chai cứng hoặc đạt khoảng 15.000 – 20.000 km.',
+      'Đảm bảo độ bám đường, chống trượt ngã khi phanh gấp hoặc đi trời mưa.',
   },
   {
     id: 'STEERING_SUSPENSION',
@@ -89,7 +90,7 @@ const sharedIntakeBrakeFuelParts: MaintenancePart[] = [
     name: 'Chén cổ & Giảm xóc (Phuộc)',
     kind: 'SYMPTOM_ONLY',
     guideNote:
-      'Lưu ý theo dõi khi lái: Kiểm tra độ rơ chén cổ & phuộc nếu ghi đông có cảm giác nặng, sượng hoặc phát tiếng lục cục khi qua gờ giảm tốc.',
+      'Giữ tay lái nhẹ và êm; cần kiểm tra khi ghi đông nặng, sượng hoặc kêu lục cục qua gờ giảm tốc.',
   },
 
   // 4. Hệ thống phun xăng & Điện tử
@@ -102,7 +103,7 @@ const sharedIntakeBrakeFuelParts: MaintenancePart[] = [
     maxIntervalKm: 20000,
     severeKm: 12000,
     guideNote:
-      'Thực hiện mỗi 15.000 – 20.000 km để làm sạch cặn bẩn, giữ garanti ổn định và tay ga mượt mà.',
+      'Làm sạch cặn bẩn buồng nạp giúp giữ garanti ổn định và vặn ga mượt mà.',
   },
   {
     id: 'BATTERY',
@@ -112,7 +113,7 @@ const sharedIntakeBrakeFuelParts: MaintenancePart[] = [
     intervalMonths: 24,
     maxIntervalMonths: 36,
     guideNote:
-      'Tuổi thọ trung bình 2 – 3 năm. Xe có khóa Smartkey cần để ý đèn báo bình; nếu đề máy thấy lịm dần nên thay sớm trước khi cạn kiệt.',
+      'Cấp điện đề máy, đèn và khóa Smartkey; nên thay sớm nếu thấy đề lịm dần để tránh nằm đường.',
   },
 ];
 
@@ -129,7 +130,7 @@ const scooterParts: MaintenancePart[] = [
     intervalMonths: 6,
     maxIntervalMonths: 6,
     guideNote:
-      'Thay định kỳ mỗi 2.000 km để bảo vệ và làm mát động cơ (2 – 3 lần thay nhớt máy thì thay 1 lần nhớt lap).',
+      'Bôi trơn, làm mát và chống mài mòn pít-tông, xy-lanh động cơ.',
   },
   {
     id: 'GEAR_OIL',
@@ -140,7 +141,7 @@ const scooterParts: MaintenancePart[] = [
     maxIntervalKm: 6000,
     severeKm: 4000,
     guideNote:
-      'Thay sau mỗi 5.000 – 6.000 km (2 – 3 lần nhớt máy). Nếu xe bị ngập nước qua trục bánh sau, cần thay ngay lập tức để tránh mẻ bánh răng hú lap.',
+      'Bảo vệ bánh răng truyền động sau không bị mẻ hoặc hú lap (cần thay ngay nếu xe ngập nước qua trục bánh sau).',
   },
   {
     id: 'CVT_CLEAN',
@@ -151,7 +152,7 @@ const scooterParts: MaintenancePart[] = [
     maxIntervalKm: 7000,
     severeKm: 4000,
     guideNote:
-      'Thực hiện mỗi 5.000 – 7.000 km. Bộ nồi bám bụi mịn của bố ba càng sẽ gây rung đầu khi lên ga, ì máy và tốn xăng.',
+      'Làm sạch bụi mịn bố ba càng giúp xe hết rung đầu khi lên ga, thoát máy và đỡ tốn xăng.',
   },
   {
     id: 'DRIVE_BELT',
@@ -164,7 +165,7 @@ const scooterParts: MaintenancePart[] = [
     maxIntervalKm: 20000,
     severeKm: 12000,
     guideNote:
-      'Kiểm tra mỗi 8.000 – 10.000 km; thay mới định kỳ ở mốc 15.000 – 20.000 km hoặc khi bề mặt dây có dấu hiệu rạn nứt/nứt chân chim.',
+      'Truyền lực từ động cơ ra bánh sau; thay kịp thời khi rạn nứt để tránh đứt dây giữa đường.',
   },
   {
     id: 'CVT_WEIGHTS_CLUTCH',
@@ -175,7 +176,7 @@ const scooterParts: MaintenancePart[] = [
     maxIntervalKm: 20000,
     severeKm: 12000,
     guideNote:
-      'Kiểm tra độ mòn méo của bi và độ dày bố nồi sau mỗi 15.000 – 20.000 km.',
+      'Giữ độ bắt côn êm ái, tránh trượt nồi làm xe ì máy và hao xăng.',
   },
   {
     id: 'SPARK_PLUG',
@@ -188,7 +189,7 @@ const scooterParts: MaintenancePart[] = [
     maxIntervalKm: 15000,
     severeKm: 8000,
     guideNote:
-      'Vệ sinh/kiểm tra mỗi 8.000 km, thay mới ở mốc 10.000 – 15.000 km để đánh lửa ổn định, xe dễ nổ và không ăn xăng.',
+      'Đánh lửa ổn định giúp xe nhạy nổ, đốt sạch nhiên liệu và không ăn xăng.',
   },
   ...sharedIntakeBrakeFuelParts,
 ];
@@ -205,7 +206,8 @@ const underboneParts: MaintenancePart[] = [
     severeKm: 1500,
     intervalMonths: 6,
     maxIntervalMonths: 6,
-    guideNote: 'Thay định kỳ mỗi 2.000 km để bôi trơn động cơ và hộp số êm ái.',
+    guideNote:
+      'Bôi trơn động cơ và bộ số giúp sang số nhẹ, mát máy và bền xy-lanh.',
   },
   {
     id: 'CHAIN_SPROCKET',
@@ -218,7 +220,7 @@ const underboneParts: MaintenancePart[] = [
     maxIntervalKm: 20000,
     severeKm: 12000,
     guideNote:
-      'Kiểm tra, vệ sinh và tăng sên mỗi 5.000 km; thay mới cả bộ ở mốc 15.000 – 20.000 km khi răng nhông/dĩa nhọn hoặc sên rơ dão.',
+      'Truyền tải ra bánh sau êm ái, tránh giãn sên gây kêu lộc cộc hoặc tuột sên nguy hiểm.',
   },
   {
     id: 'SPARK_PLUG',
@@ -231,7 +233,7 @@ const underboneParts: MaintenancePart[] = [
     maxIntervalKm: 15000,
     severeKm: 8000,
     guideNote:
-      'Vệ sinh/kiểm tra mỗi 8.000 km, thay mới ở mốc 10.000 – 15.000 km để đánh lửa ổn định, xe dễ nổ và không ăn xăng.',
+      'Đánh lửa ổn định giúp xe nhạy nổ, đốt sạch nhiên liệu và không ăn xăng.',
   },
   ...sharedIntakeBrakeFuelParts,
 ];

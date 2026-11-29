@@ -1,7 +1,7 @@
 import { format } from 'date-fns';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, AppState, Platform, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getTimeline, setCompleted } from '../api/schedule.api';
 import { BottomTabBar, type MainTab } from '../components/BottomTabBar';
 import { CalendarTab } from '../components/CalendarTab';
@@ -26,6 +26,7 @@ import type { TimelineItem } from '../types/schedule';
 
 export default function HomeScreen() {
   const now = useNow();
+  const insets = useSafeAreaInsets();
   const {
     language,
     theme,
@@ -197,9 +198,20 @@ export default function HomeScreen() {
     );
   }
 
+  const topSafePadding = Math.max(insets.top, Platform.OS === 'ios' ? 50 : 0);
+
   return (
     <View style={[styles.root, isDark ? styles.rootDark : styles.rootLight]}>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <View
+        style={[
+          styles.safeArea,
+          {
+            paddingTop: topSafePadding,
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+          },
+        ]}
+      >
         <View style={styles.contentArea}>
           {activeTab === 'daily' && (
             <DailyTab
@@ -229,9 +241,9 @@ export default function HomeScreen() {
           )}
         </View>
 
-        {/* 3-Tab Floating Bottom Navigation Bar: Lịch ngày, Lịch bàn, Other */}
+        {/* Floating Bottom Navigation Bar */}
         <BottomTabBar activeTab={activeTab} onChangeTab={setActiveTab} />
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

@@ -52,13 +52,19 @@ export interface LockScreenPayload {
 }
 
 /**
- * Clears legacy notifications on iOS without touching Android notifications.
+ * Clears legacy schedule notifications on iOS without touching Android notifications
+ * or active vehicle maintenance ODO reminders.
  */
 export async function clearAllNotifications(): Promise<void> {
   if (Platform.OS !== 'ios') return;
   const Notifications = await import('expo-notifications');
   await Notifications.dismissAllNotificationsAsync();
-  await Notifications.cancelAllScheduledNotificationsAsync();
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  await Promise.all(
+    scheduled
+      .filter((item) => !item.identifier.startsWith('notein.maintenance.'))
+      .map((item) => Notifications.cancelScheduledNotificationAsync(item.identifier).catch(() => {})),
+  );
 }
 
 /**

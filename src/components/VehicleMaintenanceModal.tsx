@@ -13,7 +13,12 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getVehicleModel, vehicleModels } from '../maintenance/catalog';
+import {
+  getVehicleModel,
+  PART_CATEGORY_ORDER,
+  PART_CATEGORY_TITLES,
+  vehicleModels,
+} from '../maintenance/catalog';
 import {
   DEFAULT_REMIND_INTERVAL_KM,
   FALLBACK_MONTHLY_KM,
@@ -34,6 +39,8 @@ import {
   type SetupItem,
 } from '../maintenance/form';
 import type {
+  MaintenancePart,
+  PartHealth,
   PartSummary,
   ServiceAgeRange,
   UsageLevel,
@@ -59,6 +66,78 @@ interface ButtonProps {
 
 const usageLevels: UsageLevel[] = ['light', 'occasional', 'frequent'];
 const REMIND_PRESETS = [300, 500, 1000] as const;
+
+const URGENCY_META: Record<
+  PartHealth,
+  {
+    label: string;
+    barColor: string;
+    badgeBg: string;
+    badgeText: string;
+    badgeBgDark: string;
+    badgeTextDark: string;
+  }
+> = {
+  ok: {
+    label: 'Còn ổn',
+    barColor: '#16a34a',
+    badgeBg: '#dcfce7',
+    badgeText: '#166534',
+    badgeBgDark: 'rgba(34, 197, 94, 0.18)',
+    badgeTextDark: '#4ade80',
+  },
+  warning: {
+    label: 'Sắp tới mốc',
+    barColor: '#f59e0b',
+    badgeBg: '#fef3c7',
+    badgeText: '#92400e',
+    badgeBgDark: 'rgba(245, 158, 11, 0.2)',
+    badgeTextDark: '#fbbf24',
+  },
+  danger: {
+    label: 'Cần bảo dưỡng sớm',
+    barColor: '#ef4444',
+    badgeBg: '#fee2e2',
+    badgeText: '#b91c1c',
+    badgeBgDark: 'rgba(239, 68, 68, 0.22)',
+    badgeTextDark: '#f87171',
+  },
+  overdue: {
+    label: 'Quá hạn nguy hại',
+    barColor: '#881337',
+    badgeBg: '#ffe4e6',
+    badgeText: '#881337',
+    badgeBgDark: 'rgba(136, 19, 55, 0.45)',
+    badgeTextDark: '#fda4af',
+  },
+};
+
+function formatPartIntervalLabel(part: MaintenancePart): string {
+  const chunks: string[] = [];
+  if (part.intervalKm !== undefined) {
+    const maxKm = part.maxIntervalKm ?? part.intervalKm;
+    chunks.push(
+      maxKm > part.intervalKm
+        ? `${part.intervalKm.toLocaleString('vi-VN')} – ${maxKm.toLocaleString('vi-VN')} km`
+        : `${part.intervalKm.toLocaleString('vi-VN')} km`,
+    );
+  }
+  if (part.intervalMonths !== undefined) {
+    const maxM = part.maxIntervalMonths ?? part.intervalMonths;
+    if (part.intervalMonths % 12 === 0 && maxM % 12 === 0) {
+      const y1 = part.intervalMonths / 12;
+      const y2 = maxM / 12;
+      chunks.push(y2 > y1 ? `${y1} – ${y2} năm` : `${y1} năm`);
+    } else {
+      chunks.push(
+        maxM > part.intervalMonths
+          ? `${part.intervalMonths} – ${maxM} tháng`
+          : `${part.intervalMonths} tháng`,
+      );
+    }
+  }
+  return chunks.join(' hoặc ');
+}
 
 const Button = ({ title, onPress, primary = false, dark = false }: ButtonProps) => (
   <Pressable
@@ -128,14 +207,18 @@ function buildPostUpdateSummaryMessage(
   next: VehicleMaintenanceState,
   language: 'vi' | 'en',
 ): string {
-  const summaries = getPartSummaries(next);
+  const summaries = getPartSummaries(next).filter(
+    (s) => s.part.kind !== 'SYMPTOM_ONLY',
+  );
   const plan = getNextOdoReminderPlan(next);
-  const overdueItems = summaries.filter((s) => s.status === 'overdue');
+  const urgentItems = summaries.filter(
+    (s) => s.status === 'overdue' || s.status === 'danger',
+  );
   const upcomingKmItems = summaries
-    .filter((s): s is PartSummary & { remainingKm: number } =>
-      s.status !== 'overdue' && s.remainingKm !== null && s.remainingKm > 0,
+    .filter((s): s is PartSummary & { remainingMaxKm: number } =>
+      s.status !== 'overdue' && s.remainingMaxKm !== null && s.remainingMaxKm > 0,
     )
-    .sort((a, b) => a.remainingKm - b.remainingKm)
+    .sort((a, b) => (a.remainingKm ?? a.remainingMaxKm) - (b.remainingKm ?? b.remainingMaxKm))
     .slice(0, 3);
 
   const lines: string[] = [];
@@ -150,23 +233,27 @@ function buildPostUpdateSummaryMessage(
     );
   }
 
-  if (overdueItems.length > 0) {
+  if (urgentItems.length > 0) {
     lines.push(
-      `• Cần bảo dưỡng ngay: ${overdueItems.map((i) => i.part.name).join(', ')}.`,
+      `• Cần chú ý sớm: ${urgentItems.map((i) => i.part.name).join(', ')}.`,
     );
   }
 
   if (upcomingKmItems.length > 0) {
     const detailText = upcomingKmItems
       .map((item) => {
+        const targetKm =
+          item.remainingKm !== null && item.remainingKm > 0
+            ? item.remainingKm
+            : item.remainingMaxKm;
         const est =
           item.estimatedDaysRemaining !== null && item.estimatedDaysRemaining > 0
             ? ` (${formatEstimatedTimeFromDays(item.estimatedDaysRemaining, language)})`
             : '';
-        return `${item.part.name}: còn ${item.remainingKm.toLocaleString('vi-VN')} km${est}`;
+        return `${item.part.name}: còn ~${targetKm.toLocaleString('vi-VN')} km${est}`;
       })
       .join('\n  - ');
-    lines.push(`• Dự kiến bảo dưỡng sắp tới:\n  - ${detailText}`);
+    lines.push(`• Các mốc gần nhất sắp tới:\n  - ${detailText}`);
   }
 
   if (plan.mode === 'learned-distance') {
@@ -332,6 +419,7 @@ export function VehicleMaintenanceModal({
   };
 
   const finishSetup = () => {
+    const setupParts = model.parts.filter((part) => part.kind !== 'SYMPTOM_ONLY');
     const form = {
       modelId: model.id,
       odoText: setupOdoText,
@@ -339,7 +427,7 @@ export function VehicleMaintenanceModal({
       remindIntervalKm: remindKmText,
       dustFlood,
       heavyLoad,
-      setup: Object.fromEntries(model.parts.map((part) => [part.id, setupFor(part.id)])),
+      setup: Object.fromEntries(setupParts.map((part) => [part.id, setupFor(part.id)])),
     };
     const validationError = validateForm(form);
     if (validationError) {
@@ -401,28 +489,240 @@ export function VehicleMaintenanceModal({
     await scheduleOdoReminderForState(next).catch(() => {});
   };
 
-  const confirmService = (partId: string, partName: string) => {
-    Alert.alert(
-      t.maintenanceServiceConfirmTitle,
-      t.maintenanceServiceConfirmMessage.replace('{name}', partName),
-      [
-        { text: t.cancelBtn, style: 'cancel' },
-        {
-          text: t.maintenanceServiceConfirmAction,
-          onPress: () => {
-            if (!maintenance) return;
-            const next = servicePart(maintenance, partId);
-            onChange(next);
-            setLastReportBanner(buildPostUpdateSummaryMessage(next, language));
-          },
+  const confirmService = (
+    partId: string,
+    partName: string,
+    action: 'replace' | 'check' = 'replace',
+  ) => {
+    const msg =
+      action === 'check'
+        ? `Ghi nhận vừa kiểm tra / vệ sinh ${partName} ở mốc ODO hiện tại?`
+        : t.maintenanceServiceConfirmMessage.replace('{name}', partName);
+    Alert.alert(t.maintenanceServiceConfirmTitle, msg, [
+      { text: t.cancelBtn, style: 'cancel' },
+      {
+        text: t.maintenanceServiceConfirmAction,
+        onPress: () => {
+          if (!maintenance) return;
+          const next = servicePart(maintenance, partId, action);
+          onChange(next);
+          setLastReportBanner(buildPostUpdateSummaryMessage(next, language));
         },
-      ],
-    );
+      },
+    ]);
   };
 
   const closeModal = () => {
     setIsEditing(false);
     onClose();
+  };
+
+  const renderPartSummaryCard = (item: PartSummary) => {
+    // Thẻ chỉ lưu ý dấu hiệu (Chén cổ & Giảm xóc - không đếm ngược km)
+    if (item.part.kind === 'SYMPTOM_ONLY') {
+      return (
+        <View
+          key={item.part.id}
+          style={[styles.card, styles.symptomCard, dark && styles.cardDark]}
+        >
+          <View style={styles.partHeaderRow}>
+            <Text style={[styles.strong, styles.flexTitle, dark && styles.textDark]}>
+              {item.part.name}
+            </Text>
+            <View style={[styles.statusBadge, styles.symptomBadge]}>
+              <Text style={styles.symptomBadgeText}>Lưu ý khi lái</Text>
+            </View>
+          </View>
+          {item.part.guideNote ? (
+            <Text style={[styles.copy, dark && styles.subDark]}>
+              {item.part.guideNote}
+            </Text>
+          ) : null}
+        </View>
+      );
+    }
+
+    const meta = URGENCY_META[item.status];
+    const intervalText = formatPartIntervalLabel(item.part);
+
+    const detailSegments: string[] = [];
+    if (item.status === 'overdue') {
+      if (item.overKm > 0) {
+        detailSegments.push(`vượt mốc tối đa ${item.overKm.toLocaleString('vi-VN')} km`);
+      }
+      if (item.overMonths > 0) {
+        detailSegments.push(`quá ${item.overMonths.toLocaleString('vi-VN')} tháng`);
+      }
+    } else {
+      if (
+        item.wearKm !== null &&
+        item.effectiveMinKm !== null &&
+        item.effectiveMaxKm !== null
+      ) {
+        const rangeStr =
+          item.effectiveMaxKm > item.effectiveMinKm
+            ? `${item.effectiveMinKm.toLocaleString('vi-VN')}–${item.effectiveMaxKm.toLocaleString('vi-VN')}`
+            : item.effectiveMaxKm.toLocaleString('vi-VN');
+        detailSegments.push(
+          `Đã đi ${item.wearKm.toLocaleString('vi-VN')} / ${rangeStr} km`,
+        );
+
+        if (item.remainingKm !== null && item.remainingKm > 0) {
+          detailSegments.push(`còn ${item.remainingKm.toLocaleString('vi-VN')} km tới mốc`);
+        } else if (item.remainingMaxKm !== null && item.remainingMaxKm >= 0) {
+          detailSegments.push(
+            `còn tối đa ${item.remainingMaxKm.toLocaleString('vi-VN')} km`,
+          );
+        }
+      } else if (item.remainingMonths !== null) {
+        const remM =
+          item.remainingMonths > 0
+            ? item.remainingMonths
+            : (item.remainingMaxMonths ?? 0);
+        detailSegments.push(`còn ~${remM} tháng`);
+      }
+
+      if (
+        item.estimatedDaysRemaining !== null &&
+        item.estimatedDaysRemaining > 0
+      ) {
+        detailSegments.push(
+          formatEstimatedTimeFromDays(item.estimatedDaysRemaining, language),
+        );
+      }
+    }
+
+    const check = item.checkMilestone;
+    let checkText: string | null = null;
+    if (check) {
+      const checkRangeLabel =
+        check.maxKm > check.minKm
+          ? `${check.minKm.toLocaleString('vi-VN')}–${check.maxKm.toLocaleString('vi-VN')} km`
+          : `${check.minKm.toLocaleString('vi-VN')} km`;
+      if (check.overKm > 0) {
+        checkText = `Mốc kiểm tra/vệ sinh (${checkRangeLabel}): đã quá ${check.overKm.toLocaleString('vi-VN')} km`;
+      } else if (check.due) {
+        checkText = `Mốc kiểm tra/vệ sinh (${checkRangeLabel}): đã tới mốc kiểm tra`;
+      } else {
+        const estStr =
+          check.estimatedDaysRemaining !== null && check.estimatedDaysRemaining > 0
+            ? ` (${formatEstimatedTimeFromDays(check.estimatedDaysRemaining, language)})`
+            : '';
+        checkText = `Kiểm tra/vệ sinh mỗi ${checkRangeLabel}: còn ${check.remainingKm.toLocaleString('vi-VN')} km${estStr}`;
+      }
+    }
+
+    return (
+      <View
+        key={item.part.id}
+        style={[
+          styles.card,
+          dark && styles.cardDark,
+          item.status === 'overdue' &&
+            (dark ? styles.overdueDark : styles.overdue),
+          item.status === 'danger' &&
+            (dark ? styles.dangerDark : styles.danger),
+          item.status === 'warning' &&
+            (dark ? styles.warningDark : styles.warning),
+        ]}
+      >
+        <View style={styles.partHeaderRow}>
+          <View style={styles.flexTitle}>
+            <Text style={[styles.strong, dark && styles.textDark]}>
+              {item.part.name}
+              {item.source !== 'exact' ? (
+                <Text style={styles.estimate}>
+                  {' '}
+                  · {item.source === 'estimated' ? 'ước tính' : 'chưa rõ'}
+                </Text>
+              ) : null}
+            </Text>
+            {intervalText ? (
+              <Text style={[styles.intervalHint, dark && styles.subDark]}>
+                Chu kỳ chuẩn: {intervalText}
+              </Text>
+            ) : null}
+          </View>
+
+          <View
+            style={[
+              styles.statusBadge,
+              { backgroundColor: dark ? meta.badgeBgDark : meta.badgeBg },
+            ]}
+          >
+            <Text
+              style={[
+                styles.statusBadgeText,
+                { color: dark ? meta.badgeTextDark : meta.badgeText },
+              ]}
+            >
+              {meta.label}
+            </Text>
+          </View>
+        </View>
+
+        {/* Thanh mức độ nguy cấp 4 cấp màu: Xanh lá -> Cam -> Đỏ -> Đỏ đậm */}
+        <View style={[styles.urgencyTrack, dark && styles.urgencyTrackDark]}>
+          <View
+            style={[
+              styles.urgencyFill,
+              {
+                width: `${Math.max(6, Math.min(100, item.urgencyPct))}%`,
+                backgroundColor: meta.barColor,
+              },
+            ]}
+          />
+        </View>
+
+        {detailSegments.length > 0 && (
+          <Text style={[styles.detailLine, dark && styles.textDark]}>
+            {detailSegments.join(' · ')}
+          </Text>
+        )}
+
+        {checkText && (
+          <Text
+            style={[
+              styles.checkLine,
+              check?.due ? styles.checkLineDue : dark && styles.subDark,
+            ]}
+          >
+            • {checkText}
+          </Text>
+        )}
+
+        {item.part.guideNote ? (
+          <Text style={[styles.guideNoteText, dark && styles.subDark]}>
+            {item.part.guideNote}
+          </Text>
+        ) : null}
+
+        {item.safetyNote ? (
+          <Text style={styles.note}>{item.safetyNote}</Text>
+        ) : null}
+
+        <View style={styles.row}>
+          {check && (
+            <Button
+              title="Vừa kiểm tra/vệ sinh"
+              onPress={() => confirmService(item.part.id, item.part.name, 'check')}
+              dark={dark}
+            />
+          )}
+          <Button
+            title={
+              item.part.kind === 'CHECK_KM'
+                ? t.maintenanceCheckDone
+                : item.part.kind === 'TIME_ONLY'
+                  ? t.maintenanceTimeOnlyAction
+                  : 'Vừa thay mới'
+            }
+            onPress={() => confirmService(item.part.id, item.part.name, 'replace')}
+            dark={dark}
+          />
+        </View>
+      </View>
+    );
   };
 
   return (
@@ -558,71 +858,92 @@ export function VehicleMaintenanceModal({
                 Mặc định để “Không nhớ” nếu bạn không chắc — NoteIn sẽ ước tính mốc an toàn để nhắc kiểm tra sớm.
               </Text>
 
-              {model.parts.map((part) => {
-                const item = setupFor(part.id);
+              {PART_CATEGORY_ORDER.map((categoryId) => {
+                const partsInCategory = model.parts.filter(
+                  (p) => p.category === categoryId && p.kind !== 'SYMPTOM_ONLY',
+                );
+                if (partsInCategory.length === 0) return null;
                 return (
-                  <View key={part.id} style={[styles.card, dark && styles.cardDark]}>
-                    <Text style={[styles.strong, dark && styles.textDark]}>
-                      {part.name}
+                  <View key={categoryId} style={styles.categoryGroup}>
+                    <Text style={[styles.categoryHeader, dark && styles.textDark]}>
+                      {PART_CATEGORY_TITLES[categoryId]}
                     </Text>
-                    <View style={styles.row}>
-                      {part.kind !== 'TIME_ONLY' && (
-                        <Button
-                          title="Nhớ ODO"
-                          onPress={() => updateSetup(part.id, { source: 'exact' })}
-                          primary={item.source === 'exact'}
-                          dark={dark}
-                        />
-                      )}
-                      <Button
-                        title="Nhớ khoảng thời gian"
-                        onPress={() => updateSetup(part.id, { source: 'estimated' })}
-                        primary={item.source === 'estimated'}
-                        dark={dark}
-                      />
-                      <Button
-                        title="Không nhớ"
-                        onPress={() =>
-                          updateSetup(part.id, {
-                            source: 'unknown',
-                            age: 'unknown',
-                          })
-                        }
-                        primary={item.source === 'unknown'}
-                        dark={dark}
-                      />
-                    </View>
+                    {partsInCategory.map((part) => {
+                      const item = setupFor(part.id);
+                      const intervalText = formatPartIntervalLabel(part);
+                      return (
+                        <View key={part.id} style={[styles.card, dark && styles.cardDark]}>
+                          <View>
+                            <Text style={[styles.strong, dark && styles.textDark]}>
+                              {part.name}
+                            </Text>
+                            {intervalText ? (
+                              <Text style={[styles.intervalHint, dark && styles.subDark]}>
+                                Chu kỳ: {intervalText}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <View style={styles.row}>
+                            {part.kind !== 'TIME_ONLY' && (
+                              <Button
+                                title="Nhớ ODO"
+                                onPress={() => updateSetup(part.id, { source: 'exact' })}
+                                primary={item.source === 'exact'}
+                                dark={dark}
+                              />
+                            )}
+                            <Button
+                              title="Nhớ khoảng thời gian"
+                              onPress={() => updateSetup(part.id, { source: 'estimated' })}
+                              primary={item.source === 'estimated'}
+                              dark={dark}
+                            />
+                            <Button
+                              title="Không nhớ"
+                              onPress={() =>
+                                updateSetup(part.id, {
+                                  source: 'unknown',
+                                  age: 'unknown',
+                                })
+                              }
+                              primary={item.source === 'unknown'}
+                              dark={dark}
+                            />
+                          </View>
 
-                    {item.source === 'exact' && part.kind !== 'TIME_ONLY' ? (
-                      <TextInput
-                        style={[styles.input, dark && styles.inputDark]}
-                        keyboardType="number-pad"
-                        placeholder="ODO lúc bảo dưỡng gần nhất (VD: 10500)"
-                        placeholderTextColor="#94a3b8"
-                        value={item.odo}
-                        onChangeText={(value) => updateSetup(part.id, { odo: value })}
-                      />
-                    ) : item.source === 'exact' ? (
-                      <Text style={[styles.copy, dark && styles.subDark]}>
-                        {t.maintenanceTimeOnlyRecent}
-                      </Text>
-                    ) : item.source === 'estimated' ? (
-                      <View style={styles.row}>
-                        {ageOptions.map((age) => (
-                          <Button
-                            key={age.key}
-                            title={age.label}
-                            onPress={() => updateSetup(part.id, { age: age.key })}
-                            primary={item.age === age.key}
-                            dark={dark}
-                          />
-                        ))}
-                      </View>
-                    ) : item.source === 'unknown' ? (
-                      <Text style={[styles.copy, dark && styles.subDark]}>
-                        Giả định an toàn: đã dùng khoảng nửa chu kỳ, nên kiểm tra ở lần ghé tiệm tới.
-                      </Text>
-                    ) : null}
+                          {item.source === 'exact' && part.kind !== 'TIME_ONLY' ? (
+                            <TextInput
+                              style={[styles.input, dark && styles.inputDark]}
+                              keyboardType="number-pad"
+                              placeholder="ODO lúc bảo dưỡng gần nhất (VD: 10500)"
+                              placeholderTextColor="#94a3b8"
+                              value={item.odo}
+                              onChangeText={(value) => updateSetup(part.id, { odo: value })}
+                            />
+                          ) : item.source === 'exact' ? (
+                            <Text style={[styles.copy, dark && styles.subDark]}>
+                              {t.maintenanceTimeOnlyRecent}
+                            </Text>
+                          ) : item.source === 'estimated' ? (
+                            <View style={styles.row}>
+                              {ageOptions.map((age) => (
+                                <Button
+                                  key={age.key}
+                                  title={age.label}
+                                  onPress={() => updateSetup(part.id, { age: age.key })}
+                                  primary={item.age === age.key}
+                                  dark={dark}
+                                />
+                              ))}
+                            </View>
+                          ) : item.source === 'unknown' ? (
+                            <Text style={[styles.copy, dark && styles.subDark]}>
+                              Giả định an toàn: đã dùng khoảng nửa chu kỳ, nên kiểm tra ở lần ghé tiệm tới.
+                            </Text>
+                          ) : null}
+                        </View>
+                      );
+                    })}
                   </View>
                 );
               })}
@@ -718,6 +1039,26 @@ export function VehicleMaintenanceModal({
                 </View>
               </View>
 
+              {/* Legend for 4-color Urgency Bar */}
+              <View style={[styles.legendBar, dark && styles.cardDark]}>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#16a34a' }]} />
+                  <Text style={[styles.legendText, dark && styles.subDark]}>Còn ổn</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#f59e0b' }]} />
+                  <Text style={[styles.legendText, dark && styles.subDark]}>Sắp tới mốc</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#ef4444' }]} />
+                  <Text style={[styles.legendText, dark && styles.subDark]}>Cần làm sớm</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#881337' }]} />
+                  <Text style={[styles.legendText, dark && styles.subDark]}>Quá hạn</Text>
+                </View>
+              </View>
+
               {lastReportBanner && (
                 <View style={[styles.reportCard, dark && styles.reportCardDark]}>
                   <Text style={[styles.strong, dark && styles.textDark]}>
@@ -729,118 +1070,21 @@ export function VehicleMaintenanceModal({
                 </View>
               )}
 
-              <Text style={[styles.label, dark && styles.textDark]}>
-                Tình trạng linh kiện
-              </Text>
-              {summaries.map((item) => {
-                const recentlyServicedTimeOnly =
-                  item.part.kind === 'TIME_ONLY' &&
-                  item.source === 'exact' &&
-                  item.part.intervalMonths !== undefined &&
-                  item.remainingMonths !== null &&
-                  item.remainingMonths >= item.part.intervalMonths - 1;
-                const overdueDetails: string[] = [];
-                if (item.overKm > 0) {
-                  overdueDetails.push(
-                    t.maintenanceOverdueKm.replace(
-                      '{value}',
-                      item.overKm.toLocaleString('vi-VN'),
-                    ),
-                  );
-                }
-                if (item.overMonths > 0) {
-                  overdueDetails.push(
-                    t.maintenanceOverdueMonths.replace(
-                      '{value}',
-                      item.overMonths.toLocaleString('vi-VN'),
-                    ),
-                  );
-                }
-                const status =
-                  item.status === 'overdue'
-                    ? t.maintenanceOverdue
-                    : item.status === 'warning'
-                      ? t.maintenanceWarning
-                      : t.maintenanceOk;
-
-                const remainingDetails: string[] = [];
-                if (item.status === 'overdue') {
-                  remainingDetails.push(...overdueDetails);
-                } else {
-                  if (item.remainingKm !== null) {
-                    remainingDetails.push(
-                      t.maintenanceRemainingKm.replace(
-                        '{value}',
-                        item.remainingKm.toLocaleString('vi-VN'),
-                      ),
-                    );
-                  }
-                  if (
-                    item.estimatedDaysRemaining !== null &&
-                    item.estimatedDaysRemaining > 0
-                  ) {
-                    remainingDetails.push(
-                      formatEstimatedTimeFromDays(item.estimatedDaysRemaining, language),
-                    );
-                  } else if (item.remainingMonths !== null) {
-                    remainingDetails.push(
-                      t.maintenanceRemainingMonths.replace(
-                        '{value}',
-                        item.remainingMonths.toLocaleString('vi-VN'),
-                      ),
-                    );
-                  }
-                }
-
+              {PART_CATEGORY_ORDER.map((categoryId) => {
+                const groupItems = summaries.filter(
+                  (s) => s.part.category === categoryId,
+                );
+                if (groupItems.length === 0) return null;
                 return (
-                  <View
-                    key={item.part.id}
-                    style={[
-                      styles.card,
-                      dark && styles.cardDark,
-                      item.status === 'overdue' &&
-                        (dark ? styles.overdueDark : styles.overdue),
-                      item.status === 'warning' &&
-                        (dark ? styles.warningDark : styles.warning),
-                    ]}
-                  >
-                    <View style={styles.partText}>
-                      <Text style={[styles.strong, dark && styles.textDark]}>
-                        {item.part.name}
-                        {item.source !== 'exact' ? (
-                          <Text style={styles.estimate}>
-                            {' '}
-                            · {item.source === 'estimated' ? 'ước tính' : 'chưa rõ'}
-                          </Text>
-                        ) : null}
-                      </Text>
-                      <Text style={[styles.copy, dark && styles.subDark]}>
-                        {status}
-                        {remainingDetails.length > 0
-                          ? ` · ${remainingDetails.join(' · ')}`
-                          : ''}
-                      </Text>
-                      {recentlyServicedTimeOnly ? (
-                        <Text style={styles.note}>{t.maintenanceTimeOnlyRecent}</Text>
-                      ) : null}
-                      {item.safetyNote ? (
-                        <Text style={styles.note}>{item.safetyNote}</Text>
-                      ) : null}
-                    </View>
-                    <Button
-                      title={
-                        item.part.kind === 'CHECK_KM'
-                          ? t.maintenanceCheckDone
-                          : item.part.kind === 'TIME_ONLY'
-                            ? t.maintenanceTimeOnlyAction
-                            : t.maintenanceReplaceDone
-                      }
-                      onPress={() => confirmService(item.part.id, item.part.name)}
-                      dark={dark}
-                    />
+                  <View key={categoryId} style={styles.categoryGroup}>
+                    <Text style={[styles.categoryHeader, dark && styles.textDark]}>
+                      {PART_CATEGORY_TITLES[categoryId]}
+                    </Text>
+                    {groupItems.map(renderPartSummaryCard)}
                   </View>
                 );
               })}
+
               <Button title="Thiết lập lại xe" onPress={openSetup} dark={dark} />
             </>
           ) : null}
@@ -870,9 +1114,17 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, fontWeight: '800', color: '#111827' },
   content: { padding: 18, gap: 12 },
   copy: { color: '#64748b', lineHeight: 20, fontSize: 13 },
-  note: { color: '#d97706', lineHeight: 18, marginTop: 4, fontSize: 12 },
+  guideNoteText: { color: '#64748b', lineHeight: 19, fontSize: 12 },
+  note: { color: '#d97706', lineHeight: 18, fontSize: 12 },
   label: { fontSize: 15, fontWeight: '700', color: '#1e293b', marginTop: 4 },
   labelSmall: { fontSize: 14, fontWeight: '700', color: '#1e293b' },
+  categoryGroup: { gap: 10, marginTop: 4 },
+  categoryHeader: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0f172a',
+    marginTop: 4,
+  },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   selector: { gap: 6 },
   button: {
@@ -917,6 +1169,10 @@ const styles = StyleSheet.create({
   cardDark: {
     backgroundColor: '#111827',
     borderColor: '#334155',
+  },
+  symptomCard: {
+    borderStyle: 'dashed',
+    borderColor: '#94a3b8',
   },
   collapseToggle: {
     flexDirection: 'row',
@@ -989,6 +1245,33 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#e2e8f0',
   },
+  legendBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  legendDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  legendText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
   reportCard: {
     gap: 6,
     padding: 14,
@@ -1001,13 +1284,75 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(16, 185, 129, 0.12)',
     borderColor: 'rgba(16, 185, 129, 0.35)',
   },
-  partText: { flex: 1, gap: 3 },
-  strong: { fontWeight: '800', color: '#1e293b' },
+  partHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  flexTitle: {
+    flex: 1,
+    gap: 2,
+  },
+  intervalHint: {
+    fontSize: 12,
+    color: '#64748b',
+    fontWeight: '500',
+  },
+  statusBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  statusBadgeText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  symptomBadge: {
+    backgroundColor: '#e2e8f0',
+  },
+  symptomBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  urgencyTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#e2e8f0',
+    overflow: 'hidden',
+  },
+  urgencyTrackDark: {
+    backgroundColor: '#1e293b',
+  },
+  urgencyFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  detailLine: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1e293b',
+    lineHeight: 19,
+  },
+  checkLine: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+    lineHeight: 18,
+  },
+  checkLineDue: {
+    color: '#d97706',
+    fontWeight: '700',
+  },
+  strong: { fontWeight: '800', color: '#1e293b', fontSize: 15 },
   textDark: { color: '#f8fafc' },
   subDark: { color: '#94a3b8' },
-  estimate: { color: '#d97706', fontSize: 12 },
+  estimate: { color: '#d97706', fontSize: 12, fontWeight: '600' },
   warning: { borderColor: '#fbbf24', backgroundColor: '#fffbeb' },
-  warningDark: { borderColor: '#d97706', backgroundColor: 'rgba(245, 158, 11, 0.12)' },
-  overdue: { borderColor: '#fb7185', backgroundColor: '#fff1f2' },
-  overdueDark: { borderColor: '#f43f5e', backgroundColor: 'rgba(244, 63, 94, 0.14)' },
+  warningDark: { borderColor: '#d97706', backgroundColor: 'rgba(245, 158, 11, 0.1)' },
+  danger: { borderColor: '#f87171', backgroundColor: '#fef2f2' },
+  dangerDark: { borderColor: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.12)' },
+  overdue: { borderColor: '#9f1239', backgroundColor: '#fff1f2' },
+  overdueDark: { borderColor: '#be123c', backgroundColor: 'rgba(136, 19, 55, 0.22)' },
 });

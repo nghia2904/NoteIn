@@ -614,14 +614,6 @@ export function VehicleMaintenanceModal({
         detailSegments.push(
           `Đã đi ${item.wearKm.toLocaleString('vi-VN')} / ${rangeStr} km`,
         );
-
-        if (item.remainingKm !== null && item.remainingKm > 0) {
-          detailSegments.push(`còn ${item.remainingKm.toLocaleString('vi-VN')} km tới mốc`);
-        } else if (item.remainingMaxKm !== null && item.remainingMaxKm >= 0) {
-          detailSegments.push(
-            `còn tối đa ${item.remainingMaxKm.toLocaleString('vi-VN')} km`,
-          );
-        }
       } else if (item.remainingMonths !== null) {
         const remM =
           item.remainingMonths > 0
@@ -631,6 +623,7 @@ export function VehicleMaintenanceModal({
       }
 
       if (
+        item.wearKm !== null &&
         item.estimatedDaysRemaining !== null &&
         item.estimatedDaysRemaining > 0
       ) {

@@ -1,4 +1,4 @@
-import { format } from 'date-fns';
+import { format, isValid, parseISO } from 'date-fns';
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -8,6 +8,9 @@ import { type Language, localizeDailies, localizeEvents } from '../i18n/translat
 import type { DailyTemplate, EventItem } from '../types/schedule';
 import type { VehicleMaintenanceState } from '../maintenance/types';
 import { getVehicleModel } from '../maintenance/catalog';
+import { HEALTH_PART_IDS } from '../health/catalog';
+import { createHealthItemRecord, localDateKey } from '../health/engine';
+import type { HealthMaintenanceState, HealthPartId, HealthRecordSource } from '../health/types';
 
 export type ThemeMode = 'light' | 'dark';
 export type LockScreenLayout = 'single' | 'compact';
@@ -52,6 +55,49 @@ const browserLocalStorage: StateStorage = {
 
 const storage: StateStorage = Platform.OS === 'web' ? browserLocalStorage : AsyncStorage;
 function validDate(value: unknown): value is string { return typeof value === 'string' && Number.isFinite(Date.parse(value)); }
+function validLocalDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = parseISO(value);
+  return isValid(parsed) && format(parsed, 'yyyy-MM-dd') === value;
+}
+function hydrateHealthState(value: unknown): HealthMaintenanceState | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Partial<HealthMaintenanceState>;
+  if ((raw.gender !== 'male' && raw.gender !== 'female')
+    || typeof raw.heightCm !== 'number' || raw.heightCm < 100 || raw.heightCm > 250
+    || typeof raw.weightKg !== 'number' || raw.weightKg < 25 || raw.weightKg > 300) return null;
+  const today = localDateKey();
+  const items = Object.fromEntries(HEALTH_PART_IDS.map((id) => {
+    const item = raw.items?.[id] as Partial<HealthMaintenanceState['items'][HealthPartId]> | undefined;
+    const source: HealthRecordSource = item?.source === 'exact' || item?.source === 'estimated' || item?.source === 'unknown' ? item.source : 'unknown';
+    const fallback = createHealthItemRecord(id, source, today);
+    return [id, {
+      ...fallback,
+      source,
+      lastDoneDate: validLocalDate(item?.lastDoneDate) ? item.lastDoneDate : fallback.lastDoneDate,
+      assumedElapsedMonths: typeof item?.assumedElapsedMonths === 'number' && item.assumedElapsedMonths >= 0 ? item.assumedElapsedMonths : fallback.assumedElapsedMonths,
+      updatedAt: validDate(item?.updatedAt) ? item.updatedAt : fallback.updatedAt,
+    }];
+  })) as HealthMaintenanceState['items'];
+  const rawCycle = raw.periodCycle;
+  const periodCycle = raw.gender === 'female' && rawCycle
+    && validLocalDate(rawCycle.lastPeriodStartDate)
+    && Number.isInteger(rawCycle.averageCycleDays)
+    && rawCycle.averageCycleDays >= 21 && rawCycle.averageCycleDays <= 45
+    ? {
+      lastPeriodStartDate: rawCycle.lastPeriodStartDate,
+      averageCycleDays: rawCycle.averageCycleDays,
+      historyStartDates: Array.isArray(rawCycle.historyStartDates)
+        ? [...new Set(rawCycle.historyStartDates.filter(validLocalDate))].sort().slice(-12)
+        : [rawCycle.lastPeriodStartDate],
+    }
+    : raw.gender === 'female' ? { lastPeriodStartDate: today, averageCycleDays: 28, historyStartDates: [today] } : null;
+  const weightHistory = Array.isArray(raw.weightHistory)
+    ? raw.weightHistory.filter((entry): entry is { date: string; weightKg: number } => !!entry && validLocalDate(entry.date) && typeof entry.weightKg === 'number' && entry.weightKg >= 25 && entry.weightKg <= 300)
+    : [];
+  const normalizedWeights = Object.values(Object.fromEntries(weightHistory.map((entry) => [entry.date, entry]))).sort((a, b) => a.date.localeCompare(b.date)).slice(-36);
+  return { gender: raw.gender, heightCm: Math.round(raw.heightCm * 10) / 10, weightKg: Math.round(raw.weightKg * 10) / 10, weightHistory: normalizedWeights.length ? normalizedWeights : [{ date: today, weightKg: Math.round(raw.weightKg * 10) / 10 }], items, periodCycle, createdAt: validDate(raw.createdAt) ? raw.createdAt : new Date().toISOString(), updatedAt: validDate(raw.updatedAt) ? raw.updatedAt : new Date().toISOString() };
+}
 function sanitizeMaintenance(value: unknown): VehicleMaintenanceState | null {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Partial<VehicleMaintenanceState>;
@@ -102,6 +148,7 @@ interface ScheduleState {
   lockScreenTransparency: LockScreenTransparency;
   wallpaperIndex: number;
   vehicleMaintenance: VehicleMaintenanceState | null;
+  healthMaintenance: HealthMaintenanceState | null;
   androidWidgetEnabled: boolean;
   hasHydrated: boolean;
   setDailies: (dailies: DailyTemplate[]) => void;
@@ -114,6 +161,7 @@ interface ScheduleState {
   setLockScreenTransparency: (transparency: LockScreenTransparency) => void;
   setWallpaperIndex: (index: number) => void;
   setVehicleMaintenance: (maintenance: VehicleMaintenanceState | null) => void;
+  setHealthMaintenance: (maintenance: HealthMaintenanceState | null) => void;
   setAndroidWidgetEnabled: (enabled: boolean) => void;
   setHasHydrated: (hasHydrated: boolean) => void;
   resetDemoData: () => void;
@@ -132,6 +180,7 @@ export const useScheduleStore = create<ScheduleState>()(
       lockScreenTransparency: 'ultra',
       wallpaperIndex: 0,
       vehicleMaintenance: null,
+      healthMaintenance: null,
       androidWidgetEnabled: true,
       hasHydrated: false,
       setDailies: (dailies) => set({ dailies }),
@@ -151,6 +200,7 @@ export const useScheduleStore = create<ScheduleState>()(
       setLockScreenTransparency: (lockScreenTransparency) => set({ lockScreenTransparency }),
       setWallpaperIndex: (wallpaperIndex) => set({ wallpaperIndex }),
       setVehicleMaintenance: (vehicleMaintenance) => set({ vehicleMaintenance }),
+      setHealthMaintenance: (healthMaintenance) => set({ healthMaintenance }),
       setAndroidWidgetEnabled: (androidWidgetEnabled) => set({ androidWidgetEnabled }),
       setHasHydrated: (hasHydrated) => set({ hasHydrated }),
       resetDemoData: () => {
@@ -164,12 +214,15 @@ export const useScheduleStore = create<ScheduleState>()(
     }),
     {
       name: 'notein-personal-schedule-v1',
-      version: 4,
+      version: 5,
       storage: createJSONStorage(() => storage),
       migrate: (persisted) => ({
         ...(persisted as Partial<ScheduleState>),
         vehicleMaintenance: sanitizeMaintenance(
           (persisted as { vehicleMaintenance?: unknown })?.vehicleMaintenance,
+        ),
+        healthMaintenance: hydrateHealthState(
+          (persisted as { healthMaintenance?: unknown })?.healthMaintenance,
         ),
       }),
       onRehydrateStorage: () => (state) => state?.setHasHydrated(true),
@@ -184,6 +237,7 @@ export const useScheduleStore = create<ScheduleState>()(
         lockScreenTransparency: state.lockScreenTransparency,
         wallpaperIndex: state.wallpaperIndex,
         vehicleMaintenance: state.vehicleMaintenance,
+        healthMaintenance: state.healthMaintenance,
         androidWidgetEnabled: state.androidWidgetEnabled,
       }),
     },

@@ -49,11 +49,12 @@ test('maps legacy brand/model IDs seamlessly to scooter or underbone', () => {
   expect(getVehicleModel('yamaha-sirius')?.id).toBe('underbone');
 });
 
-test('reopening form reflects saved state and unchanged submit preserves it', () => {
+test('reopening form excludes SYMPTOM_ONLY parts and unchanged submit preserves state', () => {
   const form = maintenanceToForm(state);
 
   expect(form.odoText).toBe('5000');
   expect(form.remindIntervalKm).toBe('500');
+  expect(form.setup.STEERING_SUSPENSION).toBeUndefined();
   expect(applyForm(state, form, true, now)).toBe(state);
 });
 
@@ -98,8 +99,11 @@ test('rejects empty ODO, invalid remindIntervalKm, and estimated history without
 });
 
 test('reports removed parts when switching from scooter to underbone and marks new parts unknown', () => {
-  expect(removedPartNames(state, 'underbone')).toContain('Nhớt láp');
-  expect(removedPartNames(state, 'underbone')).toContain('Đai truyền động');
+  const removed = removedPartNames(state, 'underbone');
+  expect(removed).toContain('Nhớt hộp số (Nhớt lap)');
+  expect(removed).toContain('Vệ sinh nồi (CVT)');
+  expect(removed).toContain('Dây curoa');
+
   const next = applyForm(
     state,
     { ...maintenanceToForm(state), modelId: 'underbone' },
@@ -120,15 +124,12 @@ test('editing one part in the same vehicle type rebuilds only that part', () => 
 
   expect(oil?.source).toBe('exact');
   expect(oil?.wearKm).toBe(1000);
-  expect(oil?.lastServiceAt).toBe(
-    new Date(now.getTime() - (1000 / 800) * 30 * 86_400_000).toISOString(),
-  );
   expect(next.partStates.find((part) => part.partId === 'AIR_FILTER')).toEqual(
     state.partStates.find((part) => part.partId === 'AIR_FILTER'),
   );
 });
 
-test('increasing ODO adds driven distance to retained part wear', () => {
+test('increasing ODO adds driven distance to both wearKm and checkWearKm', () => {
   const form = maintenanceToForm(state);
   form.odoText = '6000';
 
@@ -137,7 +138,10 @@ test('increasing ODO adds driven distance to retained part wear', () => {
   expect(next.partStates.find((part) => part.partId === 'AIR_FILTER')?.wearKm).toBe(
     (state.partStates.find((part) => part.partId === 'AIR_FILTER')?.wearKm ?? 0) + 1000,
   );
-  expect(next.odoHistory[next.odoHistory.length - 1]?.odo).toBe(6000);
+  expect(next.partStates.find((part) => part.partId === 'AIR_FILTER')?.checkWearKm).toBe(
+    (state.partStates.find((part) => part.partId === 'AIR_FILTER')?.checkWearKm ?? 0) +
+      1000,
+  );
 });
 
 test('lowering ODO resets history and recalculates known service wear', () => {

@@ -1,7 +1,9 @@
 import { getVehicleModel } from './catalog';
 import type {
+  CheckMilestoneSummary,
   MaintenancePart,
   OdoEntry,
+  PartHealth,
   PartState,
   PartSummary,
   ServiceAgeRange,
@@ -16,8 +18,6 @@ const MONTH_MS = DAYS_PER_MONTH * DAY_MS;
 export const FALLBACK_MONTHLY_KM = 1000;
 export const DEFAULT_REMIND_INTERVAL_KM = 500;
 export const FIRST_FOLLOW_UP_DAYS = 30;
-const WARNING_KM = 450;
-const WARNING_MONTHS = 1;
 
 const AGE_MONTHS: Record<Exclude<ServiceAgeRange, 'unknown'>, number> = {
   'under-1': 0.5,
@@ -32,6 +32,13 @@ const USAGE_RANK: Record<UsageLevel, number> = {
   light: 0,
   occasional: 1,
   frequent: 2,
+};
+
+const HEALTH_RANK: Record<PartHealth, number> = {
+  ok: 0,
+  warning: 1,
+  danger: 2,
+  overdue: 3,
 };
 
 export interface SpeedEstimate {
@@ -61,22 +68,71 @@ export function effectiveIntervalKm(
   part: MaintenancePart,
   state: Pick<VehicleMaintenanceState, 'dustFlood' | 'heavyLoad'>,
 ): number | undefined {
-  if (part.intervalKm === undefined || part.severeKm === undefined) {
-    return part.intervalKm;
-  }
+  if (part.intervalKm === undefined) return undefined;
+  if (part.severeKm === undefined) return part.intervalKm;
   switch (effectiveUsageLevel(state)) {
     case 'frequent':
       return part.severeKm;
     case 'occasional':
-      return (part.intervalKm + part.severeKm) / 2;
+      return Math.round((part.intervalKm + part.severeKm) / 2);
     default:
       return part.intervalKm;
   }
 }
 
+export function effectiveIntervalRangeKm(
+  part: MaintenancePart,
+  state: Pick<VehicleMaintenanceState, 'dustFlood' | 'heavyLoad'>,
+): { minKm: number; maxKm: number } | null {
+  const minKm = effectiveIntervalKm(part, state);
+  if (minKm === undefined || part.intervalKm === undefined) return null;
+  const baseMax = part.maxIntervalKm ?? part.intervalKm;
+  const ratio = part.intervalKm > 0 ? baseMax / part.intervalKm : 1;
+  const maxKm = Math.max(minKm, Math.round(minKm * ratio));
+  return { minKm, maxKm };
+}
+
 function elapsedMonths(at: string | null, now: Date): number {
   const timestamp = at ? Date.parse(at) : NaN;
   return Number.isFinite(timestamp) ? Math.max(0, (now.getTime() - timestamp) / MONTH_MS) : 0;
+}
+
+/**
+ * Đánh giá mức độ nguy cấp 4 cấp (Xanh lá -> Cam -> Đỏ -> Đỏ đậm) và % thanh tiến độ:
+ * - Nếu khoảng (min < max, VD 5.000 - 6.000 km):
+ *   + < 85% min (VD 2.500 km): 'ok' (Xanh lá)
+ *   + từ 85% min tới giữa khoảng (VD gần 5.000 km -> 5.499 km): 'warning' (Cam)
+ *   + nửa cuối khoảng tới max (VD 5.500 km -> 6.000 km): 'danger' (Đỏ)
+ *   + vượt quá max (> 6.000 km): 'overdue' (Đỏ đậm)
+ * - Nếu mốc đơn (min === max, VD 2.000 km):
+ *   + < 75%: 'ok' (Xanh lá)
+ *   + 75% .. < 90%: 'warning' (Cam)
+ *   + 90% .. 100%: 'danger' (Đỏ)
+ *   + > 100%: 'overdue' (Đỏ đậm)
+ */
+export function evaluateRangeUrgency(
+  used: number,
+  minTarget: number,
+  maxTarget: number,
+): { status: PartHealth; pct: number } {
+  if (maxTarget <= 0) return { status: 'ok', pct: 0 };
+  const pct = Math.min(100, Math.max(0, Math.round((used / maxTarget) * 100)));
+
+  if (used > maxTarget) {
+    return { status: 'overdue', pct: 100 };
+  }
+
+  if (minTarget < maxTarget) {
+    const dangerStart = minTarget + (maxTarget - minTarget) * 0.5;
+    const warnStart = minTarget * 0.85;
+    if (used >= dangerStart) return { status: 'danger', pct };
+    if (used >= warnStart) return { status: 'warning', pct };
+    return { status: 'ok', pct };
+  }
+
+  if (used >= maxTarget * 0.9) return { status: 'danger', pct };
+  if (used >= maxTarget * 0.75) return { status: 'warning', pct };
+  return { status: 'ok', pct };
 }
 
 export function learnedMonthlyKm(
@@ -86,11 +142,6 @@ export function learnedMonthlyKm(
   return monthlyKmEstimate(history, fallback).value;
 }
 
-/**
- * Tính tốc độ di chuyển thực tế dựa trên 2 lần nhập ODO liền kề gần nhất (cách nhau ít nhất 1 ngày).
- * Ví dụ: lần 1 nhập 12.000 km, 30 ngày sau nhập 13.000 km -> 1.000 km/tháng (~2 tháng / 2.000 km).
- * Khi thói quen đi lại thay đổi ở các lần nhập sau, tốc độ tự động cập nhật theo cặp liền kề mới nhất.
- */
 export function monthlyKmEstimate(
   history: readonly OdoEntry[],
   fallback = FALLBACK_MONTHLY_KM,
@@ -132,12 +183,6 @@ export function monthlyKmEstimate(
   };
 }
 
-/**
- * Tính lịch hẹn thông báo hỏi ODO tiếp theo:
- * - Lần đầu tiên (chưa đủ 2 mốc ODO): hẹn sau đúng 1 tháng (30 ngày) để hỏi lại lần 2.
- * - Từ lần thứ 2 trở đi: dựa vào tốc độ của 2 lần nhập liền kề gần nhất và ngưỡng km tùy chỉnh
- *   (mặc định 500 km). Ví dụ 1.000 km/tháng + ngưỡng 500 km -> hẹn sau 15 ngày.
- */
 export function getNextOdoReminderPlan(
   state: Pick<
     VehicleMaintenanceState,
@@ -152,7 +197,10 @@ export function getNextOdoReminderPlan(
       : DEFAULT_REMIND_INTERVAL_KM;
 
   const daysFromLastOdo = speed.learned
-    ? Math.min(180, Math.max(1, Math.round((remindIntervalKm * DAYS_PER_MONTH) / speed.value)))
+    ? Math.min(
+        180,
+        Math.max(1, Math.round((remindIntervalKm * DAYS_PER_MONTH) / speed.value)),
+      )
     : FIRST_FOLLOW_UP_DAYS;
 
   const baseTs = Date.parse(state.lastOdoAt);
@@ -222,41 +270,70 @@ export function buildInitialPartStates(
       ? defaultMonthlyKm
       : FALLBACK_MONTHLY_KM;
   return model.parts.map((part) => {
-    const input = setup[part.id] ?? { source: 'unknown' as const };
-    if (input.source === 'exact' && input.lastServiceOdo !== undefined) {
-      const lastServiceOdo = Math.min(Math.max(0, input.lastServiceOdo), odo);
-      const monthsAgo = Math.max(0, (odo - lastServiceOdo) / monthlyKm);
+    if (part.kind === 'SYMPTOM_ONLY') {
       return {
         partId: part.id,
-        lastServiceOdo: part.kind === 'TIME_ONLY' ? null : lastServiceOdo,
+        lastServiceOdo: null,
+        lastServiceAt: null,
+        wearKm: null,
+        lastCheckOdo: null,
+        checkWearKm: null,
+        source: 'exact',
+      };
+    }
+
+    const hasCheck = part.checkIntervalKm !== undefined;
+    const input = setup[part.id] ?? { source: 'unknown' as const };
+    if (input.source === 'exact' && (input.lastServiceOdo !== undefined || part.kind === 'TIME_ONLY')) {
+      const lastServiceOdo =
+        part.kind === 'TIME_ONLY'
+          ? null
+          : Math.min(Math.max(0, input.lastServiceOdo ?? odo), odo);
+      const wear = lastServiceOdo === null ? null : odo - lastServiceOdo;
+      const monthsAgo = wear === null ? 0 : Math.max(0, wear / monthlyKm);
+      return {
+        partId: part.id,
+        lastServiceOdo,
         lastServiceAt: estimatedDate(now, monthsAgo),
-        wearKm: part.kind === 'TIME_ONLY' ? null : odo - lastServiceOdo,
+        wearKm: wear,
+        lastCheckOdo: hasCheck ? lastServiceOdo : null,
+        checkWearKm: hasCheck && wear !== null ? wear : null,
         source: 'exact',
       };
     }
     if (input.source === 'estimated' && input.ageRange && input.ageRange !== 'unknown') {
       const ageMonths = AGE_MONTHS[input.ageRange];
-      const estimatedWearKm = Math.min(odo, ageMonths * monthlyKm);
+      const estimatedWearKm = Math.min(odo, Math.round(ageMonths * monthlyKm));
+      const serviceOdo =
+        part.kind === 'TIME_ONLY' ? null : Math.max(0, Math.round(odo - estimatedWearKm));
       return {
         partId: part.id,
-        lastServiceOdo:
-          part.kind === 'TIME_ONLY' ? null : Math.max(0, Math.round(odo - estimatedWearKm)),
+        lastServiceOdo: serviceOdo,
         lastServiceAt: estimatedDate(now, ageMonths),
         wearKm: part.kind === 'TIME_ONLY' ? null : estimatedWearKm,
+        lastCheckOdo: hasCheck ? serviceOdo : null,
+        checkWearKm: hasCheck && part.kind !== 'TIME_ONLY' ? estimatedWearKm : null,
         source: 'estimated',
         ageRange: input.ageRange,
       };
     }
+
+    const defaultWear =
+      part.kind === 'TIME_ONLY'
+        ? null
+        : Math.round((effectiveIntervalKm(part, factors) ?? 0) * 0.5);
     return {
       partId: part.id,
       lastServiceOdo: null,
       lastServiceAt: part.intervalMonths
         ? estimatedDate(now, part.intervalMonths * 0.5)
         : null,
-      wearKm:
-        part.kind === 'TIME_ONLY'
-          ? null
-          : (effectiveIntervalKm(part, factors) ?? 0) * 0.5,
+      wearKm: defaultWear,
+      lastCheckOdo: null,
+      checkWearKm:
+        hasCheck && part.checkIntervalKm !== undefined
+          ? Math.round(part.checkIntervalKm * 0.5)
+          : null,
       source: 'unknown',
     };
   });
@@ -283,6 +360,10 @@ export function recordOdo(
     partStates: state.partStates.map((part) => ({
       ...part,
       wearKm: part.wearKm === null ? null : part.wearKm + distance,
+      checkWearKm:
+        part.checkWearKm === undefined || part.checkWearKm === null
+          ? part.checkWearKm
+          : part.checkWearKm + distance,
     })),
   };
 }
@@ -290,22 +371,47 @@ export function recordOdo(
 export function servicePart(
   state: VehicleMaintenanceState,
   partId: string,
-  now = new Date(),
+  nowOrAction: Date | 'replace' | 'check' = new Date(),
+  maybeNow?: Date,
 ): VehicleMaintenanceState {
+  const action: 'replace' | 'check' =
+    typeof nowOrAction === 'string' ? nowOrAction : 'replace';
+  const now =
+    nowOrAction instanceof Date ? nowOrAction : (maybeNow ?? new Date());
+
+  const model = getVehicleModel(state.modelId);
+  const partMeta = model?.parts.find((p) => p.id === partId);
+  const hasCheck = partMeta?.checkIntervalKm !== undefined;
+
   return {
     ...state,
-    partStates: state.partStates.map((part) =>
-      part.partId === partId
-        ? {
-            partId,
-            lastServiceOdo: part.wearKm === null ? null : state.odo,
-            lastServiceAt: now.toISOString(),
-            wearKm: part.wearKm === null ? null : 0,
-            source: 'exact',
-          }
-        : part,
-    ),
+    partStates: state.partStates.map((part) => {
+      if (part.partId !== partId) return part;
+      if (action === 'check' && hasCheck) {
+        return {
+          ...part,
+          lastCheckOdo: state.odo,
+          checkWearKm: 0,
+        };
+      }
+      const tracksKm = partMeta
+        ? partMeta.kind !== 'TIME_ONLY' && partMeta.kind !== 'SYMPTOM_ONLY'
+        : part.wearKm !== null;
+      return {
+        partId,
+        lastServiceOdo: tracksKm ? state.odo : null,
+        lastServiceAt: now.toISOString(),
+        wearKm: tracksKm ? 0 : null,
+        lastCheckOdo: hasCheck ? state.odo : null,
+        checkWearKm: hasCheck ? 0 : null,
+        source: 'exact',
+      };
+    }),
   };
+}
+
+function pickHigherHealth(a: PartHealth, b: PartHealth): PartHealth {
+  return HEALTH_RANK[a] >= HEALTH_RANK[b] ? a : b;
 }
 
 function summary(
@@ -315,33 +421,120 @@ function summary(
   monthlyKm: number,
   now: Date,
 ): PartSummary {
-  const monthsRemaining =
-    part.intervalMonths === undefined
-      ? null
-      : part.intervalMonths - elapsedMonths(state.lastServiceAt, now);
-  const intervalKm = effectiveIntervalKm(part, factors);
-  const remainingKm =
-    intervalKm === undefined || state.wearKm === null
-      ? null
-      : intervalKm - state.wearKm;
-  const overdue =
-    (remainingKm !== null && remainingKm <= 0) ||
-    (monthsRemaining !== null && monthsRemaining <= 0);
-  const warning =
-    state.source === 'unknown' ||
-    (remainingKm !== null && remainingKm <= WARNING_KM) ||
-    (monthsRemaining !== null && monthsRemaining <= WARNING_MONTHS);
+  if (part.kind === 'SYMPTOM_ONLY') {
+    return {
+      part,
+      status: 'ok',
+      urgencyPct: 0,
+      wearKm: null,
+      effectiveMinKm: null,
+      effectiveMaxKm: null,
+      remainingKm: null,
+      remainingMaxKm: null,
+      remainingMonths: null,
+      remainingMaxMonths: null,
+      estimatedDaysRemaining: null,
+      overKm: 0,
+      overMonths: 0,
+      checkMilestone: null,
+      source: 'exact',
+      safetyNote: null,
+    };
+  }
+
+  const rangeKm = effectiveIntervalRangeKm(part, factors);
+  const wearKm = rangeKm === null ? null : state.wearKm;
+
+  const minMonths = part.intervalMonths ?? null;
+  const maxMonths =
+    minMonths === null ? null : (part.maxIntervalMonths ?? minMonths);
+  const usedMonths = minMonths === null ? null : elapsedMonths(state.lastServiceAt, now);
+
+  let status: PartHealth = 'ok';
+  let urgencyPct = 0;
+
+  if (rangeKm !== null && wearKm !== null) {
+    const kmEval = evaluateRangeUrgency(wearKm, rangeKm.minKm, rangeKm.maxKm);
+    status = pickHigherHealth(status, kmEval.status);
+    urgencyPct = Math.max(urgencyPct, kmEval.pct);
+  }
+
+  if (minMonths !== null && maxMonths !== null && usedMonths !== null) {
+    const monthEval = evaluateRangeUrgency(usedMonths, minMonths, maxMonths);
+    status = pickHigherHealth(status, monthEval.status);
+    urgencyPct = Math.max(urgencyPct, monthEval.pct);
+  }
+
+  let checkMilestone: CheckMilestoneSummary | null = null;
+  if (part.checkIntervalKm !== undefined) {
+    const checkMin = part.checkIntervalKm;
+    const checkMax = part.checkMaxIntervalKm ?? checkMin;
+    const cWear =
+      state.checkWearKm !== undefined && state.checkWearKm !== null
+        ? state.checkWearKm
+        : (wearKm ?? 0);
+    const cRem = checkMax - cWear;
+    const cOver = cRem < 0 ? Math.round(-cRem) : 0;
+    const cEstDays =
+      cRem > 0 && monthlyKm > 0
+        ? Math.max(1, Math.round((cRem * DAYS_PER_MONTH) / monthlyKm))
+        : cRem <= 0
+          ? 0
+          : null;
+    const due = cWear >= checkMin;
+    checkMilestone = {
+      minKm: checkMin,
+      maxKm: checkMax,
+      wearKm: Math.round(cWear),
+      remainingKm: cRem < 0 ? Math.floor(cRem) : Math.ceil(cRem),
+      overKm: cOver,
+      estimatedDaysRemaining: cEstDays,
+      due,
+    };
+    if (due && status === 'ok') {
+      status = 'warning';
+      urgencyPct = Math.max(urgencyPct, 75);
+    }
+  }
+
+  if (state.source === 'unknown' && status === 'ok') {
+    status = 'warning';
+    urgencyPct = Math.max(urgencyPct, 55);
+  }
+
+  const remainingMinKm =
+    rangeKm === null || wearKm === null ? null : rangeKm.minKm - wearKm;
+  const remainingMaxKm =
+    rangeKm === null || wearKm === null ? null : rangeKm.maxKm - wearKm;
+
+  const remainingMinMonths =
+    minMonths === null || usedMonths === null ? null : minMonths - usedMonths;
+  const remainingMaxMonths =
+    maxMonths === null || usedMonths === null ? null : maxMonths - usedMonths;
 
   let estimatedDaysRemaining: number | null = null;
-  if (overdue) {
+  if (status === 'overdue') {
     estimatedDaysRemaining = 0;
   } else {
     const candidates: number[] = [];
-    if (remainingKm !== null && remainingKm > 0 && monthlyKm > 0) {
-      candidates.push(Math.max(1, Math.round((remainingKm * DAYS_PER_MONTH) / monthlyKm)));
+    // Dùng mốc đầu khoảng nếu chưa chạm mốc đầu, ngược lại dùng mốc tối đa
+    const targetKmLeft =
+      remainingMinKm !== null && remainingMinKm > 0
+        ? remainingMinKm
+        : remainingMaxKm !== null && remainingMaxKm > 0
+          ? remainingMaxKm
+          : null;
+    if (targetKmLeft !== null && monthlyKm > 0) {
+      candidates.push(Math.max(1, Math.round((targetKmLeft * DAYS_PER_MONTH) / monthlyKm)));
     }
-    if (monthsRemaining !== null && monthsRemaining > 0) {
-      candidates.push(Math.max(1, Math.round(monthsRemaining * DAYS_PER_MONTH)));
+    const targetMonthsLeft =
+      remainingMinMonths !== null && remainingMinMonths > 0
+        ? remainingMinMonths
+        : remainingMaxMonths !== null && remainingMaxMonths > 0
+          ? remainingMaxMonths
+          : null;
+    if (targetMonthsLeft !== null) {
+      candidates.push(Math.max(1, Math.round(targetMonthsLeft * DAYS_PER_MONTH)));
     }
     if (candidates.length > 0) {
       estimatedDaysRemaining = Math.min(...candidates);
@@ -350,25 +543,45 @@ function summary(
 
   return {
     part,
-    status: overdue ? 'overdue' : warning ? 'warning' : 'ok',
+    status,
+    urgencyPct,
+    wearKm: wearKm === null ? null : Math.round(wearKm),
+    effectiveMinKm: rangeKm?.minKm ?? null,
+    effectiveMaxKm: rangeKm?.maxKm ?? null,
     remainingKm:
-      remainingKm === null
+      remainingMinKm === null
         ? null
-        : remainingKm < 0
-          ? Math.floor(remainingKm)
-          : Math.ceil(remainingKm),
+        : remainingMinKm < 0
+          ? Math.floor(remainingMinKm)
+          : Math.ceil(remainingMinKm),
+    remainingMaxKm:
+      remainingMaxKm === null
+        ? null
+        : remainingMaxKm < 0
+          ? Math.floor(remainingMaxKm)
+          : Math.ceil(remainingMaxKm),
     remainingMonths:
-      monthsRemaining === null
+      remainingMinMonths === null
         ? null
-        : monthsRemaining < 0
-          ? Math.floor(monthsRemaining)
-          : Math.ceil(monthsRemaining),
+        : remainingMinMonths < 0
+          ? Math.floor(remainingMinMonths)
+          : Math.ceil(remainingMinMonths),
+    remainingMaxMonths:
+      remainingMaxMonths === null
+        ? null
+        : remainingMaxMonths < 0
+          ? Math.floor(remainingMaxMonths)
+          : Math.ceil(remainingMaxMonths),
     estimatedDaysRemaining,
-    overKm: remainingKm !== null && remainingKm < 0 ? Math.round(-remainingKm) : 0,
-    overMonths:
-      monthsRemaining !== null && monthsRemaining < 0
-        ? Math.floor(-monthsRemaining)
+    overKm:
+      remainingMaxKm !== null && remainingMaxKm < 0
+        ? Math.round(-remainingMaxKm)
         : 0,
+    overMonths:
+      remainingMaxMonths !== null && remainingMaxMonths < 0
+        ? Math.floor(-remainingMaxMonths)
+        : 0,
+    checkMilestone,
     source: state.source,
     safetyNote:
       state.source === 'unknown'
@@ -393,8 +606,10 @@ export function getPartSummaries(
         partId: part.id,
         lastServiceOdo: null,
         lastServiceAt: null,
-        wearKm: null,
-        source: 'unknown',
+        wearKm: part.kind === 'TIME_ONLY' || part.kind === 'SYMPTOM_ONLY'
+          ? null
+          : Math.round((effectiveIntervalKm(part, state) ?? 0) * 0.5),
+        source: part.kind === 'SYMPTOM_ONLY' ? 'exact' : 'unknown',
       },
       state,
       speed.value,

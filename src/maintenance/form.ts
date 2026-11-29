@@ -52,18 +52,20 @@ export function parseOdo(text: string): number | null {
 export function maintenanceToForm(state: VehicleMaintenanceState): MaintenanceForm {
   const model = getVehicleModel(state.modelId);
   const setup = Object.fromEntries(
-    (model?.parts ?? []).map((part) => {
-      const item = state.partStates.find((value) => value.partId === part.id);
-      if (!item) return [part.id, blank()];
-      return [
-        part.id,
-        {
-          source: item.source,
-          odo: item.lastServiceOdo === null ? '' : String(item.lastServiceOdo),
-          age: item.source === 'estimated' ? storedAge(item.ageRange) : 'unknown',
-        },
-      ];
-    }),
+    (model?.parts ?? [])
+      .filter((part) => part.kind !== 'SYMPTOM_ONLY')
+      .map((part) => {
+        const item = state.partStates.find((value) => value.partId === part.id);
+        if (!item) return [part.id, blank()];
+        return [
+          part.id,
+          {
+            source: item.source,
+            odo: item.lastServiceOdo === null ? '' : String(item.lastServiceOdo),
+            age: item.source === 'estimated' ? storedAge(item.ageRange) : 'unknown',
+          },
+        ];
+      }),
   );
   return {
     modelId: model?.id ?? state.modelId,
@@ -98,7 +100,7 @@ export function removedPartNames(
   );
   const oldModel = getVehicleModel(oldState.modelId);
   return (oldModel?.parts ?? [])
-    .filter((part) => !nextPartIds.has(part.id))
+    .filter((part) => part.kind !== 'SYMPTOM_ONLY' && !nextPartIds.has(part.id))
     .map((part) => part.name);
 }
 
@@ -118,6 +120,7 @@ export function validateForm(form: MaintenanceForm): string | null {
     return 'Mốc km nhắc hẹn phải là số nguyên từ 100 km trở lên.';
   }
   for (const part of model.parts) {
+    if (part.kind === 'SYMPTOM_ONLY') continue;
     const item = form.setup[part.id] ?? blank();
     if (item.source === 'exact' && part.kind !== 'TIME_ONLY') {
       const lastServiceOdo = parseOdo(item.odo);
@@ -156,11 +159,18 @@ export function applyForm(
   const error = validateForm(form);
   if (error || !model) throw new Error(error ?? 'Không tìm thấy loại xe.');
 
+  const cleanSetup = Object.fromEntries(
+    model.parts
+      .filter((part) => part.kind !== 'SYMPTOM_ONLY')
+      .map((part) => [part.id, form.setup[part.id] ?? blank()]),
+  );
+
   const normalizedForm: MaintenanceForm = {
     ...form,
     modelId: model.id,
     monthlyKm: String(defaultMonthlyKm),
     remindIntervalKm: String(remindIntervalKm),
+    setup: cleanSetup,
   };
 
   if (
@@ -188,6 +198,13 @@ export function applyForm(
             part.lastServiceOdo === null || part.wearKm === null
               ? part.wearKm
               : Math.max(0, odo - part.lastServiceOdo),
+          checkWearKm:
+            part.lastCheckOdo === undefined ||
+            part.lastCheckOdo === null ||
+            part.checkWearKm === undefined ||
+            part.checkWearKm === null
+              ? part.checkWearKm
+              : Math.max(0, odo - part.lastCheckOdo),
         })),
       };
     } else {
@@ -197,7 +214,7 @@ export function applyForm(
 
   const prevForm = previous ? maintenanceToForm(previous) : null;
   const setup: Record<string, PartSetupInput> = Object.fromEntries(
-    Object.entries(form.setup).map(([id, item]) => [
+    Object.entries(cleanSetup).map(([id, item]) => [
       id,
       {
         source: item.source,
@@ -219,7 +236,7 @@ export function applyForm(
     const old = retained.get(part.partId);
     if (!old) return part;
     const changed =
-      JSON.stringify(form.setup[part.partId]) !== JSON.stringify(prevForm?.setup[part.partId]);
+      JSON.stringify(cleanSetup[part.partId]) !== JSON.stringify(prevForm?.setup[part.partId]);
     return changed ? part : old;
   });
 

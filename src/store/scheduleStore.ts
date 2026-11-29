@@ -63,7 +63,31 @@ function sanitizeMaintenance(value: unknown): VehicleMaintenanceState | null {
   const levels = new Set(['light', 'occasional', 'frequent']);
   const level = (value: unknown) => levels.has(value as string) ? value as VehicleMaintenanceState['dustFlood'] : 'light';
   const validIds = new Set(model.parts.map((part) => part.id));
-  const partStates = Array.isArray(raw.partStates) ? raw.partStates.filter((part): part is VehicleMaintenanceState['partStates'][number] => !!part && typeof part === 'object' && typeof (part as { partId?: unknown }).partId === 'string' && validIds.has((part as { partId: string }).partId) && ['exact', 'estimated', 'unknown'].includes((part as { source?: string }).source ?? '') && ((part as { wearKm?: unknown }).wearKm === null || (typeof (part as { wearKm?: unknown }).wearKm === 'number' && Number.isFinite((part as { wearKm: number }).wearKm)))).map((part) => ({ ...part, lastServiceAt: validDate(part.lastServiceAt) ? part.lastServiceAt : null, lastServiceOdo: Number.isInteger(part.lastServiceOdo) ? part.lastServiceOdo : null, lastCheckOdo: Number.isInteger(part.lastCheckOdo) ? part.lastCheckOdo : null, checkWearKm: typeof part.checkWearKm === 'number' && Number.isFinite(part.checkWearKm) ? part.checkWearKm : null })) : [];
+  const validStatuses = new Set(['ok', 'warning', 'danger', 'overdue']);
+  const partStates = Array.isArray(raw.partStates) ? raw.partStates.filter((part): part is VehicleMaintenanceState['partStates'][number] => !!part && typeof part === 'object' && typeof (part as { partId?: unknown }).partId === 'string' && validIds.has((part as { partId: string }).partId) && ['exact', 'estimated', 'unknown'].includes((part as { source?: string }).source ?? '') && ((part as { wearKm?: unknown }).wearKm === null || (typeof (part as { wearKm?: unknown }).wearKm === 'number' && Number.isFinite((part as { wearKm: number }).wearKm)))).map((part) => ({
+    ...part,
+    lastServiceAt: validDate(part.lastServiceAt) ? part.lastServiceAt : null,
+    lastServiceOdo: Number.isInteger(part.lastServiceOdo) ? part.lastServiceOdo : null,
+    lastCheckOdo: Number.isInteger(part.lastCheckOdo) ? part.lastCheckOdo : null,
+    checkWearKm: typeof part.checkWearKm === 'number' && Number.isFinite(part.checkWearKm) ? part.checkWearKm : null,
+    inspectedStatus: validStatuses.has(part.inspectedStatus as string) ? part.inspectedStatus : null,
+    replaceCount: typeof part.replaceCount === 'number' && Number.isInteger(part.replaceCount) && part.replaceCount >= 0 ? part.replaceCount : 0,
+    serviceHistory: Array.isArray(part.serviceHistory)
+      ? part.serviceHistory
+          .filter(
+            (rec): rec is NonNullable<VehicleMaintenanceState['partStates'][number]['serviceHistory']>[number] =>
+              !!rec &&
+              typeof rec === 'object' &&
+              validDate(rec.at) &&
+              typeof rec.odo === 'number' &&
+              Number.isInteger(rec.odo) &&
+              rec.odo >= 0 &&
+              (rec.action === 'replace' || rec.action === 'check') &&
+              validStatuses.has(rec.status),
+          )
+          .slice(0, 3)
+      : [],
+  })) : [];
   return { modelId: model.id, odo, dustFlood: level(raw.dustFlood), heavyLoad: level(raw.heavyLoad), configuredAt: validDate(raw.configuredAt) ? raw.configuredAt : new Date(0).toISOString(), lastOdoAt: validDate(raw.lastOdoAt) ? raw.lastOdoAt : new Date(0).toISOString(), odoHistory: Array.isArray(raw.odoHistory) ? raw.odoHistory.filter((entry): entry is { odo: number; at: string } => !!entry && typeof entry.odo === 'number' && Number.isInteger(entry.odo) && entry.odo >= 0 && validDate(entry.at)) : [], defaultMonthlyKm: Number.isInteger(defaultMonthlyKm) && defaultMonthlyKm >= 100 ? defaultMonthlyKm : 1000, remindIntervalKm: Number.isInteger(remindIntervalKm) && remindIntervalKm >= 100 ? remindIntervalKm : 500, partStates };
 }
 

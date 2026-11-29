@@ -16,6 +16,22 @@ export type PartCategoryId =
   | 'brake_tire_chassis'
   | 'fuel_electric';
 
+/**
+ * 4 mức độ nguy cấp hiển thị thanh màu:
+ * - ok: Xanh lá (còn ổn)
+ * - warning: Cam (sắp chạm mốc đầu khoảng bảo dưỡng)
+ * - danger: Đỏ (đã vào vùng cuối khoảng / sát mốc tối đa, cần bảo dưỡng sớm)
+ * - overdue: Đỏ đậm (đã vượt quá mốc tối đa, nguy hại cần xử lý ngay)
+ */
+export type PartHealth = 'ok' | 'warning' | 'danger' | 'overdue';
+
+export interface PartServiceRecord {
+  at: string;
+  odo: number;
+  action: 'replace' | 'check';
+  status: PartHealth;
+}
+
 export interface MaintenancePart {
   id: string;
   category: PartCategoryId;
@@ -34,7 +50,7 @@ export interface MaintenancePart {
   intervalMonths?: number;
   /** Chu kỳ tối đa theo tháng (VD: 36 tháng cho 2–3 năm) */
   maxIntervalMonths?: number;
-  /** Hướng dẫn / lưu ý kỹ thuật chi tiết hiển thị trên thẻ */
+  /** Hướng dẫn / lưu ý kỹ thuật chi tiết hiển thị trong ngăn kéo mở rộng */
   guideNote?: string;
 }
 
@@ -56,6 +72,11 @@ export interface PartState {
   wearKm: number | null;
   lastCheckOdo?: number | null;
   checkWearKm?: number | null;
+  inspectedStatus?: PartHealth | null;
+  /** Tổng số lần đã từng thay mới từ trước tới giờ */
+  replaceCount?: number;
+  /** Lịch sử tối đa 3 lần bảo dưỡng / kiểm tra gần nhất (mới nhất đứng đầu) */
+  serviceHistory?: PartServiceRecord[];
   source: ServiceSource;
   ageRange?: ServiceAgeRange;
 }
@@ -72,15 +93,6 @@ export interface VehicleMaintenanceState {
   remindIntervalKm: number;
   partStates: PartState[];
 }
-
-/**
- * 4 mức độ nguy cấp hiển thị thanh màu:
- * - ok: Xanh lá (còn ổn)
- * - warning: Cam (sắp chạm mốc đầu khoảng bảo dưỡng)
- * - danger: Đỏ (đã vào vùng cuối khoảng / sát mốc tối đa, cần bảo dưỡng sớm)
- * - overdue: Đỏ đậm (đã vượt quá mốc tối đa, nguy hại cần xử lý ngay)
- */
-export type PartHealth = 'ok' | 'warning' | 'danger' | 'overdue';
 
 export interface CheckMilestoneSummary {
   minKm: number;
@@ -113,6 +125,10 @@ export interface PartSummary {
   overMonths: number;
   /** Thông tin mốc kiểm tra/vệ sinh phụ (cho Dây curoa, Bugi, Lọc gió, Nhông sên dĩa) */
   checkMilestone: CheckMilestoneSummary | null;
+  /** Tổng số lần đã từng thay mới từ trước tới giờ */
+  replaceCount: number;
+  /** Tối đa 3 lần bảo dưỡng/kiểm tra gần nhất */
+  serviceHistory: PartServiceRecord[];
   source: ServiceSource;
   safetyNote: string | null;
 }

@@ -4,6 +4,7 @@ import type {
   MaintenancePart,
   OdoEntry,
   PartHealth,
+  PartServiceRecord,
   PartState,
   PartSummary,
   ServiceAgeRange,
@@ -18,6 +19,7 @@ const MONTH_MS = DAYS_PER_MONTH * DAY_MS;
 export const FALLBACK_MONTHLY_KM = 1000;
 export const DEFAULT_REMIND_INTERVAL_KM = 500;
 export const FIRST_FOLLOW_UP_DAYS = 30;
+export const MAX_PART_HISTORY = 3;
 
 const AGE_MONTHS: Record<Exclude<ServiceAgeRange, 'unknown'>, number> = {
   'under-1': 0.5,
@@ -39,6 +41,13 @@ const HEALTH_RANK: Record<PartHealth, number> = {
   warning: 1,
   danger: 2,
   overdue: 3,
+};
+
+const SYMPTOM_URGENCY_PCT: Record<PartHealth, number> = {
+  ok: 20,
+  warning: 78,
+  danger: 92,
+  overdue: 100,
 };
 
 export interface SpeedEstimate {
@@ -97,18 +106,24 @@ function elapsedMonths(at: string | null, now: Date): number {
   return Number.isFinite(timestamp) ? Math.max(0, (now.getTime() - timestamp) / MONTH_MS) : 0;
 }
 
+function getRangeBandThresholds(minTarget: number, maxTarget: number): {
+  warnStart: number;
+  dangerStart: number;
+} {
+  if (minTarget < maxTarget) {
+    return {
+      warnStart: minTarget * 0.85,
+      dangerStart: minTarget + (maxTarget - minTarget) * 0.5,
+    };
+  }
+  return {
+    warnStart: maxTarget * 0.75,
+    dangerStart: maxTarget * 0.9,
+  };
+}
+
 /**
- * Đánh giá mức độ nguy cấp 4 cấp (Xanh lá -> Cam -> Đỏ -> Đỏ đậm) và % thanh tiến độ:
- * - Nếu khoảng (min < max, VD 5.000 - 6.000 km):
- *   + < 85% min (VD 2.500 km): 'ok' (Xanh lá)
- *   + từ 85% min tới giữa khoảng (VD gần 5.000 km -> 5.499 km): 'warning' (Cam)
- *   + nửa cuối khoảng tới max (VD 5.500 km -> 6.000 km): 'danger' (Đỏ)
- *   + vượt quá max (> 6.000 km): 'overdue' (Đỏ đậm)
- * - Nếu mốc đơn (min === max, VD 2.000 km):
- *   + < 75%: 'ok' (Xanh lá)
- *   + 75% .. < 90%: 'warning' (Cam)
- *   + 90% .. 100%: 'danger' (Đỏ)
- *   + > 100%: 'overdue' (Đỏ đậm)
+ * Đánh giá mức độ nguy cấp 4 cấp (Xanh lá -> Cam -> Đỏ -> Đỏ đậm) và % thanh tiến độ.
  */
 export function evaluateRangeUrgency(
   used: number,
@@ -122,17 +137,28 @@ export function evaluateRangeUrgency(
     return { status: 'overdue', pct: 100 };
   }
 
-  if (minTarget < maxTarget) {
-    const dangerStart = minTarget + (maxTarget - minTarget) * 0.5;
-    const warnStart = minTarget * 0.85;
-    if (used >= dangerStart) return { status: 'danger', pct };
-    if (used >= warnStart) return { status: 'warning', pct };
-    return { status: 'ok', pct };
-  }
-
-  if (used >= maxTarget * 0.9) return { status: 'danger', pct };
-  if (used >= maxTarget * 0.75) return { status: 'warning', pct };
+  const { warnStart, dangerStart } = getRangeBandThresholds(minTarget, maxTarget);
+  if (used >= dangerStart) return { status: 'danger', pct };
+  if (used >= warnStart) return { status: 'warning', pct };
   return { status: 'ok', pct };
+}
+
+function calibrateUsedForStatus(
+  targetStatus: PartHealth,
+  minTarget: number,
+  maxTarget: number,
+): number {
+  const { warnStart, dangerStart } = getRangeBandThresholds(minTarget, maxTarget);
+  switch (targetStatus) {
+    case 'ok':
+      return Math.round(warnStart * 0.4);
+    case 'warning':
+      return Math.round((warnStart + dangerStart) / 2);
+    case 'danger':
+      return Math.round((dangerStart + maxTarget) / 2);
+    case 'overdue':
+      return Math.round(maxTarget + Math.max(1, maxTarget * 0.05));
+  }
 }
 
 export function learnedMonthlyKm(
@@ -278,26 +304,45 @@ export function buildInitialPartStates(
         wearKm: null,
         lastCheckOdo: null,
         checkWearKm: null,
+        inspectedStatus: null,
+        replaceCount: 0,
+        serviceHistory: [],
         source: 'exact',
       };
     }
 
     const hasCheck = part.checkIntervalKm !== undefined;
     const input = setup[part.id] ?? { source: 'unknown' as const };
-    if (input.source === 'exact' && (input.lastServiceOdo !== undefined || part.kind === 'TIME_ONLY')) {
+    if (
+      input.source === 'exact' &&
+      (input.lastServiceOdo !== undefined || part.kind === 'TIME_ONLY')
+    ) {
       const lastServiceOdo =
         part.kind === 'TIME_ONLY'
           ? null
           : Math.min(Math.max(0, input.lastServiceOdo ?? odo), odo);
       const wear = lastServiceOdo === null ? null : odo - lastServiceOdo;
       const monthsAgo = wear === null ? 0 : Math.max(0, wear / monthlyKm);
+      const servicedAtIso = estimatedDate(now, monthsAgo);
+      const initialRecord: PartServiceRecord | null =
+        lastServiceOdo !== null
+          ? {
+              at: servicedAtIso,
+              odo: lastServiceOdo,
+              action: 'replace',
+              status: 'ok',
+            }
+          : null;
       return {
         partId: part.id,
         lastServiceOdo,
-        lastServiceAt: estimatedDate(now, monthsAgo),
+        lastServiceAt: servicedAtIso,
         wearKm: wear,
         lastCheckOdo: hasCheck ? lastServiceOdo : null,
         checkWearKm: hasCheck && wear !== null ? wear : null,
+        inspectedStatus: null,
+        replaceCount: initialRecord && lastServiceOdo !== null && lastServiceOdo > 0 ? 1 : 0,
+        serviceHistory: initialRecord && lastServiceOdo !== null && lastServiceOdo > 0 ? [initialRecord] : [],
         source: 'exact',
       };
     }
@@ -313,6 +358,9 @@ export function buildInitialPartStates(
         wearKm: part.kind === 'TIME_ONLY' ? null : estimatedWearKm,
         lastCheckOdo: hasCheck ? serviceOdo : null,
         checkWearKm: hasCheck && part.kind !== 'TIME_ONLY' ? estimatedWearKm : null,
+        inspectedStatus: null,
+        replaceCount: 0,
+        serviceHistory: [],
         source: 'estimated',
         ageRange: input.ageRange,
       };
@@ -334,6 +382,9 @@ export function buildInitialPartStates(
         hasCheck && part.checkIntervalKm !== undefined
           ? Math.round(part.checkIntervalKm * 0.5)
           : null,
+      inspectedStatus: null,
+      replaceCount: 0,
+      serviceHistory: [],
       source: 'unknown',
     };
   });
@@ -368,6 +419,136 @@ export function recordOdo(
   };
 }
 
+export interface LogPartMaintenanceOptions {
+  partId: string;
+  odo: number;
+  action: 'replace' | 'check';
+  /** Trạng thái thực tế 1 trong 4 khi chọn "Kiểm tra" */
+  status?: PartHealth;
+  now?: Date;
+}
+
+/**
+ * Ghi nhận hoàn tất bảo dưỡng (Thay mới hoặc Kiểm tra kèm chọn 1 trong 4 trạng thái):
+ * 1. Cập nhật ODO vào ODO hiện tại của xe (và cộng quãng đường đã chạy cho các linh kiện khác).
+ * 2. Lưu dòng lịch sử { at, odo, action, status } (giữ tối đa 3 lần gần nhất).
+ * 3. Nếu là "Thay mới", tăng bộ đếm tổng số lần đã từng thay (replaceCount + 1) và reset độ mòn về 0.
+ * 4. Nếu là "Kiểm tra", đồng bộ mức hao mòn/trạng thái của linh kiện theo đúng trạng thái 1 trong 4 đã chọn.
+ */
+export function logPartMaintenance(
+  state: VehicleMaintenanceState,
+  options: LogPartMaintenanceOptions,
+): VehicleMaintenanceState {
+  const { partId, odo, action, now = new Date() } = options;
+  if (!Number.isInteger(odo) || odo < state.odo) {
+    throw new Error(
+      `ODO lúc bảo dưỡng phải từ ${state.odo.toLocaleString('vi-VN')} km trở lên.`,
+    );
+  }
+
+  const afterOdo = recordOdo(state, odo, now);
+  const model = getVehicleModel(afterOdo.modelId);
+  const partMeta = model?.parts.find((p) => p.id === partId);
+  const hasCheck = partMeta?.checkIntervalKm !== undefined;
+  const chosenStatus: PartHealth =
+    action === 'replace' ? 'ok' : (options.status ?? 'ok');
+
+  const newRecord: PartServiceRecord = {
+    at: now.toISOString(),
+    odo,
+    action,
+    status: chosenStatus,
+  };
+
+  return {
+    ...afterOdo,
+    partStates: afterOdo.partStates.map((part) => {
+      if (part.partId !== partId) return part;
+
+      const nextHistory = [newRecord, ...(part.serviceHistory ?? [])].slice(
+        0,
+        MAX_PART_HISTORY,
+      );
+      const prevReplaceCount = part.replaceCount ?? 0;
+
+      if (action === 'replace') {
+        const tracksKm = partMeta
+          ? partMeta.kind !== 'TIME_ONLY' && partMeta.kind !== 'SYMPTOM_ONLY'
+          : part.wearKm !== null;
+        return {
+          ...part,
+          lastServiceOdo: tracksKm ? odo : null,
+          lastServiceAt: now.toISOString(),
+          wearKm: tracksKm ? 0 : null,
+          lastCheckOdo: hasCheck ? odo : null,
+          checkWearKm: hasCheck ? 0 : null,
+          inspectedStatus: partMeta?.kind === 'SYMPTOM_ONLY' ? 'ok' : null,
+          replaceCount: prevReplaceCount + 1,
+          serviceHistory: nextHistory,
+          source: 'exact',
+        };
+      }
+
+      // action === 'check' -> áp dụng trạng thái 1 trong 4 người dùng chọn
+      if (!partMeta || partMeta.kind === 'SYMPTOM_ONLY') {
+        return {
+          ...part,
+          inspectedStatus: chosenStatus,
+          replaceCount: prevReplaceCount,
+          serviceHistory: nextHistory,
+          source: 'exact',
+        };
+      }
+
+      const rangeKm = effectiveIntervalRangeKm(partMeta, afterOdo);
+      let nextWearKm = part.wearKm;
+      if (rangeKm !== null) {
+        const currentEval =
+          part.wearKm !== null
+            ? evaluateRangeUrgency(part.wearKm, rangeKm.minKm, rangeKm.maxKm).status
+            : null;
+        if (currentEval !== chosenStatus || part.source === 'unknown') {
+          nextWearKm = calibrateUsedForStatus(
+            chosenStatus,
+            rangeKm.minKm,
+            rangeKm.maxKm,
+          );
+        }
+      }
+
+      let nextLastServiceAt = part.lastServiceAt;
+      if (partMeta.intervalMonths !== undefined) {
+        const minM = partMeta.intervalMonths;
+        const maxM = partMeta.maxIntervalMonths ?? minM;
+        const usedM = elapsedMonths(part.lastServiceAt, now);
+        const currentMonthEval = evaluateRangeUrgency(usedM, minM, maxM).status;
+        if (
+          rangeKm === null
+            ? currentMonthEval !== chosenStatus || part.source === 'unknown'
+            : HEALTH_RANK[currentMonthEval] > HEALTH_RANK[chosenStatus]
+        ) {
+          const calibratedMonths = calibrateUsedForStatus(chosenStatus, minM, maxM);
+          nextLastServiceAt = estimatedDate(now, calibratedMonths);
+        }
+      }
+
+      return {
+        ...part,
+        wearKm: nextWearKm,
+        lastServiceOdo:
+          nextWearKm !== null ? Math.max(0, odo - nextWearKm) : part.lastServiceOdo,
+        lastServiceAt: nextLastServiceAt,
+        lastCheckOdo: hasCheck ? odo : (part.lastCheckOdo ?? null),
+        checkWearKm: hasCheck ? 0 : (part.checkWearKm ?? null),
+        inspectedStatus: chosenStatus,
+        replaceCount: prevReplaceCount,
+        serviceHistory: nextHistory,
+        source: part.source === 'unknown' ? 'estimated' : part.source,
+      };
+    }),
+  };
+}
+
 export function servicePart(
   state: VehicleMaintenanceState,
   partId: string,
@@ -378,36 +559,13 @@ export function servicePart(
     typeof nowOrAction === 'string' ? nowOrAction : 'replace';
   const now =
     nowOrAction instanceof Date ? nowOrAction : (maybeNow ?? new Date());
-
-  const model = getVehicleModel(state.modelId);
-  const partMeta = model?.parts.find((p) => p.id === partId);
-  const hasCheck = partMeta?.checkIntervalKm !== undefined;
-
-  return {
-    ...state,
-    partStates: state.partStates.map((part) => {
-      if (part.partId !== partId) return part;
-      if (action === 'check' && hasCheck) {
-        return {
-          ...part,
-          lastCheckOdo: state.odo,
-          checkWearKm: 0,
-        };
-      }
-      const tracksKm = partMeta
-        ? partMeta.kind !== 'TIME_ONLY' && partMeta.kind !== 'SYMPTOM_ONLY'
-        : part.wearKm !== null;
-      return {
-        partId,
-        lastServiceOdo: tracksKm ? state.odo : null,
-        lastServiceAt: now.toISOString(),
-        wearKm: tracksKm ? 0 : null,
-        lastCheckOdo: hasCheck ? state.odo : null,
-        checkWearKm: hasCheck ? 0 : null,
-        source: 'exact',
-      };
-    }),
-  };
+  return logPartMaintenance(state, {
+    partId,
+    odo: state.odo,
+    action,
+    status: 'ok',
+    now,
+  });
 }
 
 function pickHigherHealth(a: PartHealth, b: PartHealth): PartHealth {
@@ -421,11 +579,15 @@ function summary(
   monthlyKm: number,
   now: Date,
 ): PartSummary {
+  const replaceCount = state.replaceCount ?? 0;
+  const serviceHistory = (state.serviceHistory ?? []).slice(0, MAX_PART_HISTORY);
+
   if (part.kind === 'SYMPTOM_ONLY') {
+    const symStatus: PartHealth = state.inspectedStatus ?? 'ok';
     return {
       part,
-      status: 'ok',
-      urgencyPct: 0,
+      status: symStatus,
+      urgencyPct: state.inspectedStatus ? SYMPTOM_URGENCY_PCT[symStatus] : 0,
       wearKm: null,
       effectiveMinKm: null,
       effectiveMaxKm: null,
@@ -437,6 +599,8 @@ function summary(
       overKm: 0,
       overMonths: 0,
       checkMilestone: null,
+      replaceCount,
+      serviceHistory,
       source: 'exact',
       safetyNote: null,
     };
@@ -517,7 +681,6 @@ function summary(
     estimatedDaysRemaining = 0;
   } else {
     const candidates: number[] = [];
-    // Dùng mốc đầu khoảng nếu chưa chạm mốc đầu, ngược lại dùng mốc tối đa
     const targetKmLeft =
       remainingMinKm !== null && remainingMinKm > 0
         ? remainingMinKm
@@ -582,6 +745,8 @@ function summary(
         ? Math.floor(-remainingMaxMonths)
         : 0,
     checkMilestone,
+    replaceCount,
+    serviceHistory,
     source: state.source,
     safetyNote:
       state.source === 'unknown'
@@ -606,9 +771,12 @@ export function getPartSummaries(
         partId: part.id,
         lastServiceOdo: null,
         lastServiceAt: null,
-        wearKm: part.kind === 'TIME_ONLY' || part.kind === 'SYMPTOM_ONLY'
-          ? null
-          : Math.round((effectiveIntervalKm(part, state) ?? 0) * 0.5),
+        wearKm:
+          part.kind === 'TIME_ONLY' || part.kind === 'SYMPTOM_ONLY'
+            ? null
+            : Math.round((effectiveIntervalKm(part, state) ?? 0) * 0.5),
+        replaceCount: 0,
+        serviceHistory: [],
         source: part.kind === 'SYMPTOM_ONLY' ? 'exact' : 'unknown',
       },
       state,

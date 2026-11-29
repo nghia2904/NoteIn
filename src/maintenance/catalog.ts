@@ -1,4 +1,4 @@
-import type { MaintenancePart, VehicleModel } from './types';
+import type { MaintenancePart, VehicleModel, VehicleTypeId } from './types';
 
 const scooterParts: MaintenancePart[] = [
   { id: 'ENGINE_OIL', name: 'Nhớt máy', kind: 'REPLACE_KM', intervalKm: 6000, severeKm: 3000, intervalMonths: 12 },
@@ -22,16 +22,30 @@ const underboneParts: MaintenancePart[] = [
 
 const cloneParts = (parts: MaintenancePart[]) => parts.map((part) => ({ ...part }));
 
+const LEGACY_MODEL_MAP: Record<string, VehicleTypeId> = {
+  scooter: 'scooter',
+  underbone: 'underbone',
+  'honda-air-blade': 'scooter',
+  'honda-vision': 'scooter',
+  'honda-sh': 'scooter',
+  'honda-wave-alpha': 'underbone',
+  'honda-blade': 'underbone',
+  'yamaha-exciter-155': 'underbone',
+  'yamaha-sirius': 'underbone',
+};
+
 export const vehicleModels: VehicleModel[] = [
-  { id: 'honda-air-blade', brand: 'Honda', name: 'Air Blade', parts: cloneParts(scooterParts) },
-  { id: 'honda-vision', brand: 'Honda', name: 'Vision', parts: scooterParts.filter((part) => part.id !== 'COOLANT').map((part) => ({ ...part })) },
-  { id: 'honda-sh', brand: 'Honda', name: 'SH', parts: cloneParts(scooterParts) },
-  { id: 'honda-wave-alpha', brand: 'Honda', name: 'Wave Alpha', parts: cloneParts(underboneParts) },
-  { id: 'honda-blade', brand: 'Honda', name: 'Blade', parts: cloneParts(underboneParts) },
-  { id: 'yamaha-exciter-155', brand: 'Yamaha', name: 'Exciter 155 VVA', parts: [...cloneParts(underboneParts), { id: 'COOLANT', name: 'Dung dịch làm mát', kind: 'TIME_ONLY', intervalMonths: 24 }] },
-  { id: 'yamaha-sirius', brand: 'Yamaha', name: 'Sirius', parts: cloneParts(underboneParts) },
+  { id: 'scooter', name: 'Xe tay ga', parts: cloneParts(scooterParts) },
+  { id: 'underbone', name: 'Xe số', parts: cloneParts(underboneParts) },
 ];
 
+export function normalizeVehicleModelId(modelId: string): VehicleTypeId | undefined {
+  return LEGACY_MODEL_MAP[modelId];
+}
+
 export function getVehicleModel(modelId: string): VehicleModel | undefined {
-  return vehicleModels.find((model) => model.id === modelId);
+  const normalized = normalizeVehicleModelId(modelId);
+  return normalized
+    ? vehicleModels.find((model) => model.id === normalized)
+    : undefined;
 }

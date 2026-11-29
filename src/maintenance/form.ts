@@ -1,6 +1,11 @@
 import { getVehicleModel } from './catalog';
-import { buildInitialPartStates, recordOdo } from './engine';
-import type { PartSetupInput } from './engine';
+import {
+  buildInitialPartStates,
+  DEFAULT_REMIND_INTERVAL_KM,
+  FALLBACK_MONTHLY_KM,
+  recordOdo,
+  type PartSetupInput,
+} from './engine';
 import type {
   ServiceAgeRange,
   ServiceSource,
@@ -17,7 +22,8 @@ export type SetupItem = {
 export type MaintenanceForm = {
   modelId: string;
   odoText: string;
-  monthlyKm: string;
+  monthlyKm?: string;
+  remindIntervalKm?: string;
   dustFlood: UsageLevel;
   heavyLoad: UsageLevel;
   setup: Record<string, SetupItem>;
@@ -45,30 +51,38 @@ export function parseOdo(text: string): number | null {
 
 export function maintenanceToForm(state: VehicleMaintenanceState): MaintenanceForm {
   const model = getVehicleModel(state.modelId);
-  const setup = Object.fromEntries((model?.parts ?? []).map((part) => {
-    const item = state.partStates.find((value) => value.partId === part.id);
-    if (!item) return [part.id, blank()];
-    return [part.id, {
-      source: item.source,
-      odo: item.lastServiceOdo === null ? '' : String(item.lastServiceOdo),
-      age: item.source === 'estimated' ? storedAge(item.ageRange) : 'unknown',
-    }];
-  }));
+  const setup = Object.fromEntries(
+    (model?.parts ?? []).map((part) => {
+      const item = state.partStates.find((value) => value.partId === part.id);
+      if (!item) return [part.id, blank()];
+      return [
+        part.id,
+        {
+          source: item.source,
+          odo: item.lastServiceOdo === null ? '' : String(item.lastServiceOdo),
+          age: item.source === 'estimated' ? storedAge(item.ageRange) : 'unknown',
+        },
+      ];
+    }),
+  );
   return {
-    modelId: state.modelId,
+    modelId: model?.id ?? state.modelId,
     odoText: String(state.odo),
-    monthlyKm: String(state.defaultMonthlyKm),
+    monthlyKm: String(state.defaultMonthlyKm ?? FALLBACK_MONTHLY_KM),
+    remindIntervalKm: String(state.remindIntervalKm ?? DEFAULT_REMIND_INTERVAL_KM),
     dustFlood: state.dustFlood,
     heavyLoad: state.heavyLoad,
     setup,
   };
 }
 
-export function newMaintenanceForm(modelId: string): MaintenanceForm {
+export function newMaintenanceForm(modelId = 'scooter'): MaintenanceForm {
+  const model = getVehicleModel(modelId);
   return {
-    modelId,
+    modelId: model?.id ?? 'scooter',
     odoText: '',
-    monthlyKm: '1000',
+    monthlyKm: String(FALLBACK_MONTHLY_KM),
+    remindIntervalKm: String(DEFAULT_REMIND_INTERVAL_KM),
     dustFlood: 'light',
     heavyLoad: 'light',
     setup: {},
@@ -79,7 +93,9 @@ export function removedPartNames(
   oldState: VehicleMaintenanceState,
   nextModelId: string,
 ): string[] {
-  const nextPartIds = new Set(getVehicleModel(nextModelId)?.parts.map((part) => part.id) ?? []);
+  const nextPartIds = new Set(
+    getVehicleModel(nextModelId)?.parts.map((part) => part.id) ?? [],
+  );
   const oldModel = getVehicleModel(oldState.modelId);
   return (oldModel?.parts ?? [])
     .filter((part) => !nextPartIds.has(part.id))
@@ -88,12 +104,18 @@ export function removedPartNames(
 
 export function validateForm(form: MaintenanceForm): string | null {
   const model = getVehicleModel(form.modelId);
-  if (!model) return 'Không tìm thấy mẫu xe.';
+  if (!model) return 'Không tìm thấy loại xe.';
   const odo = parseOdo(form.odoText);
   if (odo === null) return 'ODO hiện tại phải là số nguyên không âm.';
-  const monthlyKm = parseOdo(form.monthlyKm);
+  const monthlyKmText = form.monthlyKm ?? String(FALLBACK_MONTHLY_KM);
+  const monthlyKm = parseOdo(monthlyKmText);
   if (monthlyKm === null || monthlyKm < 100) {
     return 'Km/tháng phải là số nguyên từ 100 trở lên.';
+  }
+  const remindText = form.remindIntervalKm ?? String(DEFAULT_REMIND_INTERVAL_KM);
+  const remindKm = parseOdo(remindText);
+  if (remindKm === null || remindKm < 100) {
+    return 'Mốc km nhắc hẹn phải là số nguyên từ 100 km trở lên.';
   }
   for (const part of model.parts) {
     const item = form.setup[part.id] ?? blank();
@@ -116,18 +138,35 @@ export function applyForm(
   keepHistory: boolean,
   now = new Date(),
 ): VehicleMaintenanceState {
+  const model = getVehicleModel(form.modelId);
   const odo = parseOdo(form.odoText);
-  const defaultMonthlyKm = Number(form.monthlyKm);
-  if (odo === null || !Number.isInteger(defaultMonthlyKm) || defaultMonthlyKm < 100) {
+  const defaultMonthlyKm = parseOdo(form.monthlyKm ?? String(FALLBACK_MONTHLY_KM));
+  const remindIntervalKm = parseOdo(
+    form.remindIntervalKm ?? String(DEFAULT_REMIND_INTERVAL_KM),
+  );
+  if (
+    odo === null ||
+    defaultMonthlyKm === null ||
+    defaultMonthlyKm < 100 ||
+    remindIntervalKm === null ||
+    remindIntervalKm < 100
+  ) {
     throw new Error('Dữ liệu chưa hợp lệ.');
   }
   const error = validateForm(form);
-  if (error) throw new Error(error);
+  if (error || !model) throw new Error(error ?? 'Không tìm thấy loại xe.');
+
+  const normalizedForm: MaintenanceForm = {
+    ...form,
+    modelId: model.id,
+    monthlyKm: String(defaultMonthlyKm),
+    remindIntervalKm: String(remindIntervalKm),
+  };
 
   if (
-    previous
-    && previous.modelId === form.modelId
-    && JSON.stringify(maintenanceToForm(previous)) === JSON.stringify(form)
+    previous &&
+    getVehicleModel(previous.modelId)?.id === model.id &&
+    JSON.stringify(maintenanceToForm(previous)) === JSON.stringify(normalizedForm)
   ) {
     return previous;
   }
@@ -145,9 +184,10 @@ export function applyForm(
         odoHistory: [{ odo, at: timestamp }],
         partStates: previous.partStates.map((part) => ({
           ...part,
-          wearKm: part.lastServiceOdo === null || part.wearKm === null
-            ? part.wearKm
-            : Math.max(0, odo - part.lastServiceOdo),
+          wearKm:
+            part.lastServiceOdo === null || part.wearKm === null
+              ? part.wearKm
+              : Math.max(0, odo - part.lastServiceOdo),
         })),
       };
     } else {
@@ -156,16 +196,18 @@ export function applyForm(
   }
 
   const prevForm = previous ? maintenanceToForm(previous) : null;
-  const setup: Record<string, PartSetupInput> = Object.fromEntries(Object.entries(form.setup).map(([id, item]) => [
-    id,
-    {
-      source: item.source,
-      lastServiceOdo: item.source === 'exact' ? parseOdo(item.odo) ?? undefined : undefined,
-      ageRange: item.age,
-    },
-  ]));
+  const setup: Record<string, PartSetupInput> = Object.fromEntries(
+    Object.entries(form.setup).map(([id, item]) => [
+      id,
+      {
+        source: item.source,
+        lastServiceOdo: item.source === 'exact' ? parseOdo(item.odo) ?? undefined : undefined,
+        ageRange: item.age,
+      },
+    ]),
+  );
   const built = buildInitialPartStates(
-    form.modelId,
+    model.id,
     odo,
     setup,
     defaultMonthlyKm,
@@ -182,7 +224,7 @@ export function applyForm(
   });
 
   return {
-    modelId: form.modelId,
+    modelId: model.id,
     odo,
     dustFlood: form.dustFlood,
     heavyLoad: form.heavyLoad,
@@ -190,6 +232,7 @@ export function applyForm(
     lastOdoAt: base?.lastOdoAt ?? now.toISOString(),
     odoHistory: base?.odoHistory ?? [{ odo, at: now.toISOString() }],
     defaultMonthlyKm,
+    remindIntervalKm,
     partStates,
   };
 }

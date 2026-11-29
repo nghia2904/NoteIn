@@ -9,6 +9,7 @@ export type ServiceAgeRange =
   | 'over-2y'
   | 'unknown';
 export type UsageLevel = 'light' | 'occasional' | 'frequent';
+export type VehicleTypeId = 'scooter' | 'underbone';
 
 export interface MaintenancePart {
   id: string;
@@ -20,8 +21,7 @@ export interface MaintenancePart {
 }
 
 export interface VehicleModel {
-  id: string;
-  brand: 'Honda' | 'Yamaha';
+  id: VehicleTypeId;
   name: string;
   parts: MaintenancePart[];
 }
@@ -49,6 +49,7 @@ export interface VehicleMaintenanceState {
   lastOdoAt: string;
   odoHistory: OdoEntry[];
   defaultMonthlyKm: number;
+  remindIntervalKm: number;
   partStates: PartState[];
 }
 
@@ -59,6 +60,7 @@ export interface PartSummary {
   status: PartHealth;
   remainingKm: number | null;
   remainingMonths: number | null;
+  estimatedDaysRemaining: number | null;
   overKm: number;
   overMonths: number;
   source: ServiceSource;

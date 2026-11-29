@@ -456,18 +456,15 @@ export function VehicleMaintenanceModal({
               <View style={[styles.card, dark && styles.cardDark]}>
                 <Text style={[styles.label, dark && styles.textDark]}>1. Chọn loại xe</Text>
                 <View style={styles.row}>
-                  {vehicleModels.map((item) => {
-                    const icon = item.id === 'scooter' ? '🛵 ' : '🏍️ ';
-                    return (
-                      <Button
-                        key={item.id}
-                        title={`${icon}${item.name}`}
-                        onPress={() => setModelId(item.id)}
-                        primary={item.id === model.id}
-                        dark={dark}
-                      />
-                    );
-                  })}
+                  {vehicleModels.map((item) => (
+                    <Button
+                      key={item.id}
+                      title={item.name}
+                      onPress={() => setModelId(item.id)}
+                      primary={item.id === model.id}
+                      dark={dark}
+                    />
+                  ))}
                 </View>
 
                 <Text style={[styles.label, dark && styles.textDark]}>
@@ -525,11 +522,11 @@ export function VehicleMaintenanceModal({
                 onPress={() => setShowAdvancedUsage((v) => !v)}
                 style={[styles.collapseToggle, dark && styles.cardDark]}
               >
-                <Text style={[styles.strong, dark && styles.textDark]}>
-                  ⚙️ Điều kiện sử dụng khắc nghiệt (tùy chọn)
+                <Text style={[styles.collapseTitle, dark && styles.textDark]}>
+                  Điều kiện sử dụng khắc nghiệt (tùy chọn)
                 </Text>
-                <Text style={[styles.copy, dark && styles.subDark]}>
-                  {showAdvancedUsage ? 'Thu gọn ▲' : 'Mở rộng ▼'}
+                <Text style={[styles.collapseAction, dark && styles.subDark]}>
+                  {showAdvancedUsage ? 'Thu gọn ▴' : 'Mở rộng ▾'}
                 </Text>
               </Pressable>
 
@@ -644,8 +641,8 @@ export function VehicleMaintenanceModal({
                 <View style={styles.summaryHeaderRow}>
                   <Text style={[styles.vehicleTitle, dark && styles.textDark]}>
                     {getVehicleModel(maintenance.modelId)?.id === 'underbone'
-                      ? '🏍️ Xe số'
-                      : '🛵 Xe tay ga'}{' '}
+                      ? 'Xe số'
+                      : 'Xe tay ga'}{' '}
                     · {maintenance.odo.toLocaleString('vi-VN')} km
                   </Text>
                   <Text style={[styles.badgeText, dark && styles.subDark]}>
@@ -676,8 +673,8 @@ export function VehicleMaintenanceModal({
                   <View style={[styles.reminderBanner, dark && styles.reminderBannerDark]}>
                     <Text style={[styles.reminderBannerText, dark && styles.textDark]}>
                       {reminderPlan.mode === 'initial-month'
-                        ? `🔔 Nhắc hỏi ODO lần 2: ngày ${format(reminderPlan.targetDate, 'dd/MM/yyyy')} (sau 1 tháng)`
-                        : `🔔 Nhắc hỏi ODO kế tiếp: ngày ${format(reminderPlan.targetDate, 'dd/MM/yyyy')} (~${reminderPlan.daysFromLastOdo} ngày nữa, khi chạy thêm ~${reminderPlan.remindIntervalKm.toLocaleString('vi-VN')} km)`}
+                        ? `Lịch nhắc hỏi ODO lần 2: ngày ${format(reminderPlan.targetDate, 'dd/MM/yyyy')} (sau 1 tháng)`
+                        : `Lịch nhắc hỏi ODO kế tiếp: ngày ${format(reminderPlan.targetDate, 'dd/MM/yyyy')} (~${reminderPlan.daysFromLastOdo} ngày nữa, khi chạy thêm ~${reminderPlan.remindIntervalKm.toLocaleString('vi-VN')} km)`}
                     </Text>
                   </View>
                 )}
@@ -724,7 +721,7 @@ export function VehicleMaintenanceModal({
               {lastReportBanner && (
                 <View style={[styles.reportCard, dark && styles.reportCardDark]}>
                   <Text style={[styles.strong, dark && styles.textDark]}>
-                    📊 Báo cáo ước tính sau cập nhật
+                    Báo cáo ước tính sau cập nhật
                   </Text>
                   <Text style={[styles.copy, dark && styles.subDark]}>
                     {lastReportBanner}
@@ -925,11 +922,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
     padding: 14,
     borderRadius: 14,
     backgroundColor: '#ffffff',
     borderWidth: 1,
     borderColor: '#e2e8f0',
+  },
+  collapseTitle: {
+    flex: 1,
+    fontWeight: '800',
+    color: '#1e293b',
+    fontSize: 14,
+  },
+  collapseAction: {
+    color: '#64748b',
+    fontWeight: '700',
+    fontSize: 13,
   },
   summaryHeaderRow: {
     flexDirection: 'row',

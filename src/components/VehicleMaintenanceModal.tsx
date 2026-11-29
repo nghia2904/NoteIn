@@ -38,6 +38,7 @@ import {
   type SetupItem,
 } from '../maintenance/form';
 import type {
+  MaintenancePart,
   PartHealth,
   PartServiceRecord,
   PartSummary,
@@ -119,6 +120,33 @@ const URGENCY_META: Record<
     badgeTextDark: '#fda4af',
   },
 };
+
+function formatPartIntervalLabel(part: MaintenancePart): string {
+  const chunks: string[] = [];
+  if (part.intervalKm !== undefined) {
+    const maxKm = part.maxIntervalKm ?? part.intervalKm;
+    chunks.push(
+      maxKm > part.intervalKm
+        ? `${part.intervalKm.toLocaleString('vi-VN')}–${maxKm.toLocaleString('vi-VN')} km`
+        : `${part.intervalKm.toLocaleString('vi-VN')} km`,
+    );
+  }
+  if (part.intervalMonths !== undefined && part.intervalKm === undefined) {
+    const maxM = part.maxIntervalMonths ?? part.intervalMonths;
+    if (part.intervalMonths % 12 === 0 && maxM % 12 === 0) {
+      const y1 = part.intervalMonths / 12;
+      const y2 = maxM / 12;
+      chunks.push(y2 > y1 ? `${y1}–${y2} năm` : `${y1} năm`);
+    } else {
+      chunks.push(
+        maxM > part.intervalMonths
+          ? `${part.intervalMonths}–${maxM} tháng`
+          : `${part.intervalMonths} tháng`,
+      );
+    }
+  }
+  return chunks.join(' · ');
+}
 
 function formatRecordLine(record: PartServiceRecord): string {
   let dateStr = '';
@@ -550,41 +578,86 @@ export function VehicleMaintenanceModal({
       );
     }
 
-    // Dòng thông tin duy nhất, ngắn gọn và quan trọng nhất
-    const metricParts: string[] = [];
+    const intervalText = formatPartIntervalLabel(item.part);
+
+    const detailSegments: string[] = [];
     if (item.status === 'overdue') {
+      if (
+        item.wearKm !== null &&
+        item.effectiveMinKm !== null &&
+        item.effectiveMaxKm !== null
+      ) {
+        const rangeStr =
+          item.effectiveMaxKm > item.effectiveMinKm
+            ? `${item.effectiveMinKm.toLocaleString('vi-VN')}–${item.effectiveMaxKm.toLocaleString('vi-VN')}`
+            : item.effectiveMaxKm.toLocaleString('vi-VN');
+        detailSegments.push(
+          `Đã đi ${item.wearKm.toLocaleString('vi-VN')} / ${rangeStr} km`,
+        );
+      }
       if (item.overKm > 0) {
-        metricParts.push(`Quá hạn ${item.overKm.toLocaleString('vi-VN')} km`);
+        detailSegments.push(`quá hạn ${item.overKm.toLocaleString('vi-VN')} km`);
       }
       if (item.overMonths > 0) {
-        metricParts.push(`Quá ${item.overMonths.toLocaleString('vi-VN')} tháng`);
+        detailSegments.push(`quá ${item.overMonths.toLocaleString('vi-VN')} tháng`);
       }
     } else {
-      if (item.remainingKm !== null && item.remainingKm > 0) {
-        metricParts.push(`Còn ${item.remainingKm.toLocaleString('vi-VN')} km`);
-      } else if (item.remainingMaxKm !== null && item.remainingMaxKm >= 0) {
-        metricParts.push(`Còn tối đa ${item.remainingMaxKm.toLocaleString('vi-VN')} km`);
+      if (
+        item.wearKm !== null &&
+        item.effectiveMinKm !== null &&
+        item.effectiveMaxKm !== null
+      ) {
+        const rangeStr =
+          item.effectiveMaxKm > item.effectiveMinKm
+            ? `${item.effectiveMinKm.toLocaleString('vi-VN')}–${item.effectiveMaxKm.toLocaleString('vi-VN')}`
+            : item.effectiveMaxKm.toLocaleString('vi-VN');
+        detailSegments.push(
+          `Đã đi ${item.wearKm.toLocaleString('vi-VN')} / ${rangeStr} km`,
+        );
+
+        if (item.remainingKm !== null && item.remainingKm > 0) {
+          detailSegments.push(`còn ${item.remainingKm.toLocaleString('vi-VN')} km tới mốc`);
+        } else if (item.remainingMaxKm !== null && item.remainingMaxKm >= 0) {
+          detailSegments.push(
+            `còn tối đa ${item.remainingMaxKm.toLocaleString('vi-VN')} km`,
+          );
+        }
       } else if (item.remainingMonths !== null) {
         const remM =
           item.remainingMonths > 0
             ? item.remainingMonths
             : (item.remainingMaxMonths ?? 0);
-        metricParts.push(`Còn ~${remM} tháng`);
+        detailSegments.push(`Còn ~${remM} tháng`);
       }
 
       if (
         item.estimatedDaysRemaining !== null &&
-        item.estimatedDaysRemaining > 0 &&
-        item.remainingKm !== null
+        item.estimatedDaysRemaining > 0
       ) {
-        metricParts.push(
+        detailSegments.push(
           formatEstimatedTimeFromDays(item.estimatedDaysRemaining, language),
         );
       }
     }
 
-    if (item.checkMilestone?.due && item.status !== 'overdue') {
-      metricParts.push('Cần kiểm tra định kỳ');
+    const check = item.checkMilestone;
+    let checkText: string | null = null;
+    if (check) {
+      const checkRangeLabel =
+        check.maxKm > check.minKm
+          ? `${check.minKm.toLocaleString('vi-VN')}–${check.maxKm.toLocaleString('vi-VN')} km`
+          : `${check.minKm.toLocaleString('vi-VN')} km`;
+      if (check.overKm > 0) {
+        checkText = `Kiểm tra định kỳ (${checkRangeLabel}): quá ${check.overKm.toLocaleString('vi-VN')} km`;
+      } else if (check.due) {
+        checkText = `Kiểm tra định kỳ (${checkRangeLabel}): đã tới mốc`;
+      } else {
+        const estStr =
+          check.estimatedDaysRemaining !== null && check.estimatedDaysRemaining > 0
+            ? ` (${formatEstimatedTimeFromDays(check.estimatedDaysRemaining, language)})`
+            : '';
+        checkText = `Kiểm tra mỗi ${checkRangeLabel}: còn ${check.remainingKm.toLocaleString('vi-VN')} km${estStr}`;
+      }
     }
 
     return (
@@ -608,6 +681,11 @@ export function VehicleMaintenanceModal({
         >
           <Text style={[styles.strong, styles.flexTitle, dark && styles.textDark]}>
             {item.part.name}
+            {intervalText ? (
+              <Text style={[styles.partIntervalInline, dark && styles.textDark]}>
+                {' '}· {intervalText}
+              </Text>
+            ) : null}
           </Text>
 
           <View style={styles.headerRightGroup}>
@@ -647,9 +725,20 @@ export function VehicleMaintenanceModal({
           />
         </View>
 
-        {metricParts.length > 0 && (
+        {detailSegments.length > 0 && (
           <Text style={[styles.detailLine, dark && styles.textDark]}>
-            {metricParts.join(' · ')}
+            {detailSegments.join(' · ')}
+          </Text>
+        )}
+
+        {checkText && (
+          <Text
+            style={[
+              styles.checkLine,
+              check?.due ? styles.checkLineDue : dark && styles.textDark,
+            ]}
+          >
+            • {checkText}
           </Text>
         )}
 
@@ -818,10 +907,16 @@ export function VehicleMaintenanceModal({
                     </Text>
                     {partsInCategory.map((part) => {
                       const item = setupFor(part.id);
+                      const intervalText = formatPartIntervalLabel(part);
                       return (
                         <View key={part.id} style={[styles.card, dark && styles.cardDark]}>
                           <Text style={[styles.strong, dark && styles.textDark]}>
                             {part.name}
+                            {intervalText ? (
+                              <Text style={[styles.partIntervalInline, dark && styles.textDark]}>
+                                {' '}· {intervalText}
+                              </Text>
+                            ) : null}
                           </Text>
                           <View style={styles.row}>
                             {part.kind !== 'TIME_ONLY' && (
@@ -1316,6 +1411,22 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#1e293b',
+    lineHeight: 19,
+  },
+  partIntervalInline: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  checkLine: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+    lineHeight: 18,
+  },
+  checkLineDue: {
+    color: '#d97706',
+    fontWeight: '800',
   },
   drawerBody: {
     gap: 8,

@@ -1,8 +1,9 @@
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -25,10 +26,10 @@ import {
   formatEstimatedTimeFromDays,
   getNextOdoReminderPlan,
   getPartSummaries,
+  logPartMaintenance,
   monthlyKmEstimate,
   odoUpdatedDaysAgo,
   recordOdo,
-  servicePart,
 } from '../maintenance/engine';
 import {
   applyForm,
@@ -41,6 +42,7 @@ import {
 import type {
   MaintenancePart,
   PartHealth,
+  PartServiceRecord,
   PartSummary,
   ServiceAgeRange,
   UsageLevel,
@@ -64,13 +66,23 @@ interface ButtonProps {
   dark?: boolean;
 }
 
+interface ServiceActionModalState {
+  partId: string;
+  partName: string;
+  action: 'replace' | 'check';
+  odoText: string;
+  status: PartHealth;
+}
+
 const usageLevels: UsageLevel[] = ['light', 'occasional', 'frequent'];
 const REMIND_PRESETS = [300, 500, 1000] as const;
+const HEALTH_OPTIONS: PartHealth[] = ['ok', 'warning', 'danger', 'overdue'];
 
 const URGENCY_META: Record<
   PartHealth,
   {
     label: string;
+    shortLabel: string;
     barColor: string;
     badgeBg: string;
     badgeText: string;
@@ -80,6 +92,7 @@ const URGENCY_META: Record<
 > = {
   ok: {
     label: 'Còn ổn',
+    shortLabel: 'Còn ổn',
     barColor: '#16a34a',
     badgeBg: '#dcfce7',
     badgeText: '#166534',
@@ -88,6 +101,7 @@ const URGENCY_META: Record<
   },
   warning: {
     label: 'Sắp tới mốc',
+    shortLabel: 'Sắp tới mốc',
     barColor: '#f59e0b',
     badgeBg: '#fef3c7',
     badgeText: '#92400e',
@@ -96,6 +110,7 @@ const URGENCY_META: Record<
   },
   danger: {
     label: 'Cần bảo dưỡng sớm',
+    shortLabel: 'Cần làm sớm',
     barColor: '#ef4444',
     badgeBg: '#fee2e2',
     badgeText: '#b91c1c',
@@ -104,6 +119,7 @@ const URGENCY_META: Record<
   },
   overdue: {
     label: 'Quá hạn nguy hại',
+    shortLabel: 'Quá hạn',
     barColor: '#881337',
     badgeBg: '#ffe4e6',
     badgeText: '#881337',
@@ -137,6 +153,20 @@ function formatPartIntervalLabel(part: MaintenancePart): string {
     }
   }
   return chunks.join(' hoặc ');
+}
+
+function formatRecordLine(record: PartServiceRecord): string {
+  let dateStr = '';
+  try {
+    dateStr = format(parseISO(record.at), 'dd/MM/yy');
+  } catch {
+    dateStr = format(new Date(), 'dd/MM/yy');
+  }
+  const odoStr = `${record.odo.toLocaleString('vi-VN')} km`;
+  if (record.action === 'replace') {
+    return `${dateStr} · ${odoStr} · Thay mới`;
+  }
+  return `${dateStr} · ${odoStr} · Kiểm tra (${URGENCY_META[record.status].shortLabel})`;
 }
 
 const Button = ({ title, onPress, primary = false, dark = false }: ButtonProps) => (
@@ -291,6 +321,9 @@ export function VehicleMaintenanceModal({
   const [setup, setSetup] = useState<Record<string, SetupItem>>({});
   const [isEditing, setIsEditing] = useState(false);
   const [lastReportBanner, setLastReportBanner] = useState<string | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [serviceDialog, setServiceDialog] =
+    useState<ServiceActionModalState | null>(null);
 
   const model = getVehicleModel(modelId) ?? vehicleModels[0];
   const summaries = useMemo(
@@ -326,6 +359,10 @@ export function VehicleMaintenanceModal({
     { key: '1-2y', label: t.maintenanceAge1To2 },
     { key: 'over-2y', label: t.maintenanceAgeOver2 },
   ];
+
+  const toggleDrawer = (partId: string) => {
+    setExpandedIds((prev) => ({ ...prev, [partId]: !prev[partId] }));
+  };
 
   const setupFor = (id: string): SetupItem => setup[id] ?? emptySetupItem();
   const updateSetup = (id: string, patch: Partial<SetupItem>) => {
@@ -489,60 +526,195 @@ export function VehicleMaintenanceModal({
     await scheduleOdoReminderForState(next).catch(() => {});
   };
 
-  const confirmService = (
-    partId: string,
-    partName: string,
-    action: 'replace' | 'check' = 'replace',
+  const openServiceDialog = (
+    item: PartSummary,
+    action: 'replace' | 'check',
   ) => {
-    const msg =
-      action === 'check'
-        ? `Ghi nhận vừa kiểm tra / vệ sinh ${partName} ở mốc ODO hiện tại?`
-        : t.maintenanceServiceConfirmMessage.replace('{name}', partName);
-    Alert.alert(t.maintenanceServiceConfirmTitle, msg, [
-      { text: t.cancelBtn, style: 'cancel' },
-      {
-        text: t.maintenanceServiceConfirmAction,
-        onPress: () => {
-          if (!maintenance) return;
-          const next = servicePart(maintenance, partId, action);
-          onChange(next);
-          setLastReportBanner(buildPostUpdateSummaryMessage(next, language));
-        },
-      },
-    ]);
+    if (!maintenance) return;
+    setServiceDialog({
+      partId: item.part.id,
+      partName: item.part.name,
+      action,
+      odoText: String(maintenance.odo),
+      status: action === 'replace' ? 'ok' : item.status,
+    });
+  };
+
+  const submitServiceDialog = async () => {
+    if (!maintenance || !serviceDialog) return;
+    const enteredOdo = parseOdo(serviceDialog.odoText.trim());
+    if (enteredOdo === null) {
+      Alert.alert('ODO không hợp lệ', 'Vui lòng nhập số km bằng số nguyên không âm.');
+      return;
+    }
+    try {
+      const next = logPartMaintenance(maintenance, {
+        partId: serviceDialog.partId,
+        odo: enteredOdo,
+        action: serviceDialog.action,
+        status: serviceDialog.status,
+      });
+      onChange(next);
+      setExpandedIds((prev) => ({ ...prev, [serviceDialog.partId]: true }));
+      setServiceDialog(null);
+      setLastReportBanner(buildPostUpdateSummaryMessage(next, language));
+      await scheduleOdoReminderForState(next).catch(() => {});
+    } catch (error) {
+      Alert.alert(
+        'Không thể lưu bảo dưỡng',
+        error instanceof Error ? error.message : 'Vui lòng kiểm tra lại số ODO.',
+      );
+    }
   };
 
   const closeModal = () => {
+    setServiceDialog(null);
     setIsEditing(false);
     onClose();
   };
 
+  const renderDrawerContent = (item: PartSummary) => (
+    <View style={[styles.drawerBody, dark && styles.drawerBodyDark]}>
+      {item.part.guideNote ? (
+        <Text style={[styles.guideNoteText, dark && styles.subDark]}>
+          {item.part.guideNote}
+        </Text>
+      ) : null}
+
+      {item.safetyNote ? <Text style={styles.note}>{item.safetyNote}</Text> : null}
+
+      <View style={[styles.historyBox, dark && styles.historyBoxDark]}>
+        <View style={styles.historyHeaderRow}>
+          <Text style={[styles.historyTitle, dark && styles.textDark]}>
+            Lịch sử bảo dưỡng (3 lần gần nhất)
+          </Text>
+          <Text style={styles.replaceCountText}>
+            Đã thay: {item.replaceCount} lần
+          </Text>
+        </View>
+
+        {item.serviceHistory.length === 0 ? (
+          <Text style={[styles.historyEmptyText, dark && styles.subDark]}>
+            Chưa có lịch sử bảo dưỡng nào được ghi nhận.
+          </Text>
+        ) : (
+          item.serviceHistory.map((rec, idx) => (
+            <View key={`${rec.at}-${idx}`} style={styles.historyLineRow}>
+              <View
+                style={[
+                  styles.historyDot,
+                  { backgroundColor: URGENCY_META[rec.status].barColor },
+                ]}
+              />
+              <Text style={[styles.historyLineText, dark && styles.textDark]}>
+                {formatRecordLine(rec)}
+              </Text>
+            </View>
+          ))
+        )}
+      </View>
+    </View>
+  );
+
   const renderPartSummaryCard = (item: PartSummary) => {
+    const isExpanded = !!expandedIds[item.part.id];
+    const meta = URGENCY_META[item.status];
+
     // Thẻ chỉ lưu ý dấu hiệu (Chén cổ & Giảm xóc - không đếm ngược km)
     if (item.part.kind === 'SYMPTOM_ONLY') {
+      const hasInspected = item.serviceHistory.length > 0;
       return (
         <View
           key={item.part.id}
-          style={[styles.card, styles.symptomCard, dark && styles.cardDark]}
+          style={[
+            styles.card,
+            styles.symptomCard,
+            dark && styles.cardDark,
+            hasInspected &&
+              item.status === 'overdue' &&
+              (dark ? styles.overdueDark : styles.overdue),
+            hasInspected &&
+              item.status === 'danger' &&
+              (dark ? styles.dangerDark : styles.danger),
+            hasInspected &&
+              item.status === 'warning' &&
+              (dark ? styles.warningDark : styles.warning),
+          ]}
         >
-          <View style={styles.partHeaderRow}>
-            <Text style={[styles.strong, styles.flexTitle, dark && styles.textDark]}>
-              {item.part.name}
-            </Text>
-            <View style={[styles.statusBadge, styles.symptomBadge]}>
-              <Text style={styles.symptomBadgeText}>Lưu ý khi lái</Text>
+          <Pressable
+            onPress={() => toggleDrawer(item.part.id)}
+            style={styles.partHeaderRow}
+          >
+            <View style={styles.flexTitle}>
+              <Text style={[styles.strong, dark && styles.textDark]}>
+                {item.part.name}
+              </Text>
+              <Text style={[styles.intervalHint, dark && styles.subDark]}>
+                Theo dõi cảm giác lái thực tế
+              </Text>
             </View>
+            <View style={styles.headerRightGroup}>
+              {hasInspected ? (
+                <View
+                  style={[
+                    styles.statusBadge,
+                    { backgroundColor: dark ? meta.badgeBgDark : meta.badgeBg },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.statusBadgeText,
+                      { color: dark ? meta.badgeTextDark : meta.badgeText },
+                    ]}
+                  >
+                    {meta.label}
+                  </Text>
+                </View>
+              ) : (
+                <View style={[styles.statusBadge, styles.symptomBadge]}>
+                  <Text style={styles.symptomBadgeText}>Lưu ý khi lái</Text>
+                </View>
+              )}
+              <View style={[styles.chevronBox, dark && styles.chevronBoxDark]}>
+                <Text style={[styles.chevronArrow, dark && styles.textDark]}>
+                  {isExpanded ? '▴' : '▾'}
+                </Text>
+              </View>
+            </View>
+          </Pressable>
+
+          {hasInspected && (
+            <View style={[styles.urgencyTrack, dark && styles.urgencyTrackDark]}>
+              <View
+                style={[
+                  styles.urgencyFill,
+                  {
+                    width: `${Math.max(15, item.urgencyPct)}%`,
+                    backgroundColor: meta.barColor,
+                  },
+                ]}
+              />
+            </View>
+          )}
+
+          <View style={styles.row}>
+            <Button
+              title="Vừa thay mới"
+              onPress={() => openServiceDialog(item, 'replace')}
+              dark={dark}
+            />
+            <Button
+              title="Vừa kiểm tra"
+              onPress={() => openServiceDialog(item, 'check')}
+              dark={dark}
+            />
           </View>
-          {item.part.guideNote ? (
-            <Text style={[styles.copy, dark && styles.subDark]}>
-              {item.part.guideNote}
-            </Text>
-          ) : null}
+
+          {isExpanded && renderDrawerContent(item)}
         </View>
       );
     }
 
-    const meta = URGENCY_META[item.status];
     const intervalText = formatPartIntervalLabel(item.part);
 
     const detailSegments: string[] = [];
@@ -600,15 +772,15 @@ export function VehicleMaintenanceModal({
           ? `${check.minKm.toLocaleString('vi-VN')}–${check.maxKm.toLocaleString('vi-VN')} km`
           : `${check.minKm.toLocaleString('vi-VN')} km`;
       if (check.overKm > 0) {
-        checkText = `Mốc kiểm tra/vệ sinh (${checkRangeLabel}): đã quá ${check.overKm.toLocaleString('vi-VN')} km`;
+        checkText = `Mốc kiểm tra (${checkRangeLabel}): quá ${check.overKm.toLocaleString('vi-VN')} km`;
       } else if (check.due) {
-        checkText = `Mốc kiểm tra/vệ sinh (${checkRangeLabel}): đã tới mốc kiểm tra`;
+        checkText = `Mốc kiểm tra (${checkRangeLabel}): đã tới mốc kiểm tra`;
       } else {
         const estStr =
           check.estimatedDaysRemaining !== null && check.estimatedDaysRemaining > 0
             ? ` (${formatEstimatedTimeFromDays(check.estimatedDaysRemaining, language)})`
             : '';
-        checkText = `Kiểm tra/vệ sinh mỗi ${checkRangeLabel}: còn ${check.remainingKm.toLocaleString('vi-VN')} km${estStr}`;
+        checkText = `Kiểm tra mỗi ${checkRangeLabel}: còn ${check.remainingKm.toLocaleString('vi-VN')} km${estStr}`;
       }
     }
 
@@ -626,7 +798,12 @@ export function VehicleMaintenanceModal({
             (dark ? styles.warningDark : styles.warning),
         ]}
       >
-        <View style={styles.partHeaderRow}>
+        {/* Phần trên luôn hiển thị (chạm tiêu đề hoặc mũi tên ▾ để đóng/mở ngăn kéo) */}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => toggleDrawer(item.part.id)}
+          style={styles.partHeaderRow}
+        >
           <View style={styles.flexTitle}>
             <Text style={[styles.strong, dark && styles.textDark]}>
               {item.part.name}
@@ -644,22 +821,29 @@ export function VehicleMaintenanceModal({
             ) : null}
           </View>
 
-          <View
-            style={[
-              styles.statusBadge,
-              { backgroundColor: dark ? meta.badgeBgDark : meta.badgeBg },
-            ]}
-          >
-            <Text
+          <View style={styles.headerRightGroup}>
+            <View
               style={[
-                styles.statusBadgeText,
-                { color: dark ? meta.badgeTextDark : meta.badgeText },
+                styles.statusBadge,
+                { backgroundColor: dark ? meta.badgeBgDark : meta.badgeBg },
               ]}
             >
-              {meta.label}
-            </Text>
+              <Text
+                style={[
+                  styles.statusBadgeText,
+                  { color: dark ? meta.badgeTextDark : meta.badgeText },
+                ]}
+              >
+                {meta.label}
+              </Text>
+            </View>
+            <View style={[styles.chevronBox, dark && styles.chevronBoxDark]}>
+              <Text style={[styles.chevronArrow, dark && styles.textDark]}>
+                {isExpanded ? '▴' : '▾'}
+              </Text>
+            </View>
           </View>
-        </View>
+        </Pressable>
 
         {/* Thanh mức độ nguy cấp 4 cấp màu: Xanh lá -> Cam -> Đỏ -> Đỏ đậm */}
         <View style={[styles.urgencyTrack, dark && styles.urgencyTrackDark]}>
@@ -691,36 +875,22 @@ export function VehicleMaintenanceModal({
           </Text>
         )}
 
-        {item.part.guideNote ? (
-          <Text style={[styles.guideNoteText, dark && styles.subDark]}>
-            {item.part.guideNote}
-          </Text>
-        ) : null}
-
-        {item.safetyNote ? (
-          <Text style={styles.note}>{item.safetyNote}</Text>
-        ) : null}
-
+        {/* Hai nút bấm nhanh luôn hiển thị bên ngoài ngăn kéo */}
         <View style={styles.row}>
-          {check && (
-            <Button
-              title="Vừa kiểm tra/vệ sinh"
-              onPress={() => confirmService(item.part.id, item.part.name, 'check')}
-              dark={dark}
-            />
-          )}
           <Button
-            title={
-              item.part.kind === 'CHECK_KM'
-                ? t.maintenanceCheckDone
-                : item.part.kind === 'TIME_ONLY'
-                  ? t.maintenanceTimeOnlyAction
-                  : 'Vừa thay mới'
-            }
-            onPress={() => confirmService(item.part.id, item.part.name, 'replace')}
+            title="Vừa thay mới"
+            onPress={() => openServiceDialog(item, 'replace')}
+            dark={dark}
+          />
+          <Button
+            title="Vừa kiểm tra"
+            onPress={() => openServiceDialog(item, 'check')}
             dark={dark}
           />
         </View>
+
+        {/* Phần ngăn kéo mở rộng (ẩn chữ mờ nhỏ, số lần đã thay & 3 lần lịch sử khi đóng) */}
+        {isExpanded && renderDrawerContent(item)}
       </View>
     );
   };
@@ -1089,6 +1259,110 @@ export function VehicleMaintenanceModal({
             </>
           ) : null}
         </ScrollView>
+
+        {/* Overlay hộp thoại Ghi nhận Thay mới / Kiểm tra (nhập ODO + chọn 1 trong 4 trạng thái) */}
+        {serviceDialog && (
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={styles.dialogOverlay}
+          >
+            <View style={[styles.dialogCard, dark && styles.cardDark]}>
+              <Text style={[styles.dialogTitle, dark && styles.textDark]}>
+                {serviceDialog.action === 'replace'
+                  ? `Ghi nhận Thay mới · ${serviceDialog.partName}`
+                  : `Ghi nhận Kiểm tra · ${serviceDialog.partName}`}
+              </Text>
+
+              <Text style={[styles.labelSmall, dark && styles.textDark]}>
+                Số km (ODO) lúc thực hiện
+              </Text>
+              <TextInput
+                style={[styles.input, dark && styles.inputDark]}
+                keyboardType="number-pad"
+                value={serviceDialog.odoText}
+                onChangeText={(val) =>
+                  setServiceDialog((prev) =>
+                    prev ? { ...prev, odoText: val } : null,
+                  )
+                }
+                placeholder="Nhập số km hiện tại"
+                placeholderTextColor="#94a3b8"
+              />
+              <Text style={[styles.dialogHint, dark && styles.subDark]}>
+                Nếu xe đã chạy thêm km, hãy sửa lại con số trên — hệ thống sẽ tự cập nhật luôn vào ODO hiện tại của xe.
+              </Text>
+
+              {serviceDialog.action === 'check' && (
+                <View style={styles.statusPickerSection}>
+                  <Text style={[styles.labelSmall, dark && styles.textDark]}>
+                    Chọn tình trạng thực tế sau kiểm tra (1 trong 4)
+                  </Text>
+                  <View style={styles.statusGrid}>
+                    {HEALTH_OPTIONS.map((opt) => {
+                      const optMeta = URGENCY_META[opt];
+                      const selected = serviceDialog.status === opt;
+                      return (
+                        <Pressable
+                          key={opt}
+                          onPress={() =>
+                            setServiceDialog((prev) =>
+                              prev ? { ...prev, status: opt } : null,
+                            )
+                          }
+                          style={[
+                            styles.statusOptionBtn,
+                            dark && styles.buttonDark,
+                            selected && {
+                              borderColor: optMeta.barColor,
+                              backgroundColor: dark
+                                ? optMeta.badgeBgDark
+                                : optMeta.badgeBg,
+                            },
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.legendDot,
+                              { backgroundColor: optMeta.barColor },
+                            ]}
+                          />
+                          <Text
+                            style={[
+                              styles.statusOptionText,
+                              dark && styles.textDark,
+                              selected && {
+                                color: dark
+                                  ? optMeta.badgeTextDark
+                                  : optMeta.badgeText,
+                                fontWeight: '800',
+                              },
+                            ]}
+                          >
+                            {optMeta.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+
+              <View style={styles.dialogActionsRow}>
+                <Button
+                  title="Hủy"
+                  onPress={() => setServiceDialog(null)}
+                  dark={dark}
+                />
+                <Button
+                  title="Lưu lịch sử & ODO"
+                  onPress={() => void submitServiceDialog()}
+                  primary
+                  dark={dark}
+                />
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        )}
       </View>
     </Modal>
   );
@@ -1290,6 +1564,30 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 8,
   },
+  headerRightGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  chevronBox: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: '#f1f5f9',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chevronBoxDark: {
+    backgroundColor: '#1e293b',
+    borderColor: '#334155',
+  },
+  chevronArrow: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#334155',
+  },
   flexTitle: {
     flex: 1,
     gap: 2,
@@ -1344,6 +1642,126 @@ const styles = StyleSheet.create({
   checkLineDue: {
     color: '#d97706',
     fontWeight: '700',
+  },
+  drawerBody: {
+    gap: 8,
+    paddingTop: 10,
+    marginTop: 2,
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
+  },
+  drawerBodyDark: {
+    borderTopColor: '#334155',
+  },
+  historyBox: {
+    gap: 6,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  historyBoxDark: {
+    backgroundColor: '#0f172a',
+    borderColor: '#1e293b',
+  },
+  historyHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  historyTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#334155',
+  },
+  replaceCountText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#d97706',
+  },
+  historyEmptyText: {
+    fontSize: 12,
+    color: '#64748b',
+    fontStyle: 'italic',
+  },
+  historyLineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  historyDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  historyLineText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#1e293b',
+  },
+  dialogOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+    zIndex: 50,
+  },
+  dialogCard: {
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: 18,
+    padding: 18,
+    gap: 10,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  dialogTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  dialogHint: {
+    fontSize: 12,
+    color: '#64748b',
+    lineHeight: 17,
+  },
+  statusPickerSection: {
+    gap: 8,
+    marginTop: 4,
+  },
+  statusGrid: {
+    gap: 8,
+  },
+  statusOptionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: '#cbd5e1',
+    backgroundColor: '#ffffff',
+  },
+  statusOptionText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  dialogActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+    marginTop: 6,
   },
   strong: { fontWeight: '800', color: '#1e293b', fontSize: 15 },
   textDark: { color: '#f8fafc' },

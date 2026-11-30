@@ -766,7 +766,12 @@ export function MonthlyExpensesModal({
               <Text style={[styles.calSummaryLabel, dark && styles.subDark]}>
                 Thu nhập
               </Text>
-              <Text style={styles.incomeText}>
+              <Text
+                style={styles.incomeText}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.68}
+              >
                 +{formatFullVnd(calendarReport.totalIncome)}
               </Text>
             </View>
@@ -774,7 +779,12 @@ export function MonthlyExpensesModal({
               <Text style={[styles.calSummaryLabel, dark && styles.subDark]}>
                 Chi tiêu
               </Text>
-              <Text style={styles.expenseText}>
+              <Text
+                style={styles.expenseText}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.68}
+              >
                 -{formatFullVnd(calendarReport.totalExpense)}
               </Text>
             </View>
@@ -782,7 +792,12 @@ export function MonthlyExpensesModal({
               <Text style={[styles.calSummaryLabel, dark && styles.subDark]}>
                 Tổng cộng
               </Text>
-              <Text style={[styles.totalNetText, { color: netColor }]}>
+              <Text
+                style={[styles.totalNetText, { color: netColor }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.68}
+              >
                 {netPrefix}
                 {formatFullVnd(Math.abs(calendarReport.netBalance))}
               </Text>
@@ -935,7 +950,12 @@ export function MonthlyExpensesModal({
               <Text style={[styles.reportStatLabel, dark && styles.subDark]}>
                 Chi tiêu
               </Text>
-              <Text style={styles.expenseText}>
+              <Text
+                style={styles.reportStatAmountExpense}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.72}
+              >
                 -{formatFullVnd(activeReport.totalExpense)}
               </Text>
             </View>
@@ -943,7 +963,12 @@ export function MonthlyExpensesModal({
               <Text style={[styles.reportStatLabel, dark && styles.subDark]}>
                 Thu nhập
               </Text>
-              <Text style={styles.incomeText}>
+              <Text
+                style={styles.reportStatAmountIncome}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.72}
+              >
                 +{formatFullVnd(activeReport.totalIncome)}
               </Text>
             </View>
@@ -953,7 +978,12 @@ export function MonthlyExpensesModal({
             <Text style={[styles.reportStatLabel, dark && styles.subDark]}>
               Thu chi ròng
             </Text>
-            <Text style={[styles.reportNetValue, { color: netColor }]}>
+            <Text
+              style={[styles.reportNetValue, { color: netColor }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+            >
               {netPrefix}
               {formatFullVnd(Math.abs(activeReport.netBalance))}
             </Text>
@@ -1819,11 +1849,12 @@ const styles = StyleSheet.create({
   calSummaryCol: {
     flex: 1,
     alignItems: 'center',
+    paddingHorizontal: 3,
     gap: 3,
   },
   calSummaryLabel: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '600',
     color: '#64748b',
   },
   incomeText: {
@@ -1887,20 +1918,22 @@ const styles = StyleSheet.create({
   },
   reportStatBox: {
     flex: 1,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 4,
     paddingHorizontal: 12,
-    paddingVertical: 11,
+    paddingVertical: 10,
     borderRadius: 12,
     backgroundColor: '#ffffff',
     borderWidth: 1,
     borderColor: '#e2e8f0',
+    overflow: 'hidden',
   },
   reportStatBoxFull: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 11,
     borderRadius: 12,
@@ -1909,11 +1942,25 @@ const styles = StyleSheet.create({
     borderColor: '#e2e8f0',
   },
   reportStatLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#475569',
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748b',
+  },
+  reportStatAmountExpense: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#dc2626',
+    width: '100%',
+  },
+  reportStatAmountIncome: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#16a34a',
+    width: '100%',
   },
   reportNetValue: {
+    flex: 1,
+    textAlign: 'right',
     fontSize: 15,
     fontWeight: '900',
   },

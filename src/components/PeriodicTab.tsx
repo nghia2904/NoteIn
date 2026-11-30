@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { formatFullVnd, getTotalMonthlyAmount } from '../expenses/engine';
 import {
   bmiCategoryLabel,
   calculateBmi,
@@ -10,12 +11,14 @@ import { getHomeItemSummaries } from '../home/engine';
 import { useScheduleStore } from '../store/scheduleStore';
 import { HealthMaintenanceModal } from './HealthMaintenanceModal';
 import { HomeMaintenanceModal } from './HomeMaintenanceModal';
+import { MonthlyExpensesModal } from './MonthlyExpensesModal';
 import { VehicleMaintenanceModal } from './VehicleMaintenanceModal';
 
 export function PeriodicTab() {
   const [maintenanceVisible, setMaintenanceVisible] = useState(false);
   const [healthVisible, setHealthVisible] = useState(false);
   const [homeVisible, setHomeVisible] = useState(false);
+  const [expensesVisible, setExpensesVisible] = useState(false);
   const {
     vehicleMaintenance,
     setVehicleMaintenance,
@@ -23,6 +26,8 @@ export function PeriodicTab() {
     setHealthMaintenance,
     homeMaintenance,
     setHomeMaintenance,
+    monthlyExpenses,
+    setMonthlyExpenses,
     theme,
     hasHydrated,
   } = useScheduleStore();
@@ -58,6 +63,11 @@ export function PeriodicTab() {
           : `${enabled.length} mục · Tất cả ổn`;
       })()
     : 'Chưa thiết lập';
+
+  const expensesSummary =
+    monthlyExpenses.items.length > 0
+      ? `${monthlyExpenses.items.length} khoản · ${formatFullVnd(getTotalMonthlyAmount(monthlyExpenses.items))}/tháng`
+      : 'Chưa có khoản chi nào';
 
   if (!hasHydrated) {
     return (
@@ -129,6 +139,24 @@ export function PeriodicTab() {
           </View>
           <Text style={styles.chevron}>›</Text>
         </Pressable>
+
+        <Pressable
+          onPress={() => setExpensesVisible(true)}
+          style={[styles.card, dark && styles.cardDark]}
+        >
+          <View style={[styles.badgeIconBox, styles.expenseIconBox]}>
+            <Text style={[styles.badgeIconText, styles.expenseIconText]}>₫</Text>
+          </View>
+          <View style={styles.cardText}>
+            <Text style={[styles.cardTitle, dark && styles.textDark]}>
+              Chi phí hằng tháng
+            </Text>
+            <Text style={[styles.cardSub, dark && styles.subDark]}>
+              {expensesSummary}
+            </Text>
+          </View>
+          <Text style={styles.chevron}>›</Text>
+        </Pressable>
       </ScrollView>
 
       <VehicleMaintenanceModal
@@ -148,6 +176,12 @@ export function PeriodicTab() {
         maintenance={homeMaintenance}
         onClose={() => setHomeVisible(false)}
         onChange={setHomeMaintenance}
+      />
+      <MonthlyExpensesModal
+        visible={expensesVisible}
+        expenses={monthlyExpenses}
+        onClose={() => setExpensesVisible(false)}
+        onChange={setMonthlyExpenses}
       />
     </View>
   );
@@ -196,6 +230,11 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(14, 165, 233, 0.35)',
   },
   homeIconText: { color: '#0284c7', fontSize: 12 },
+  expenseIconBox: {
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    borderColor: 'rgba(16, 185, 129, 0.35)',
+  },
+  expenseIconText: { color: '#059669', fontSize: 20 },
   cardText: { flex: 1, gap: 4 },
   cardTitle: { fontSize: 17, fontWeight: '800', color: '#1e293b' },
   cardSub: { color: '#64748b', lineHeight: 19 },

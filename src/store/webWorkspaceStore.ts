@@ -2,40 +2,169 @@ import { addDays, format } from 'date-fns';
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 
+export const WEB_WORKSPACE_STORAGE_KEY = 'notein-web-workspace-v1';
+const MAX_TRASH_PROJECTS = 30;
+
+export type WorkspaceSliceKey = 'tasks' | 'transactions' | 'notes' | 'projects';
+export type SliceUpdatedAt = Record<WorkspaceSliceKey, number>;
+
+const ZERO_SLICE_TIMESTAMPS: SliceUpdatedAt = {
+  tasks: 0,
+  transactions: 0,
+  notes: 0,
+  projects: 0,
+};
+
+const WORKSPACE_SLICES: WorkspaceSliceKey[] = [
+  'tasks',
+  'transactions',
+  'notes',
+  'projects',
+];
+
+function nextTimestamp(prev: number): number {
+  const now = Date.now();
+  return now > prev ? now : prev + 1;
+}
+
+interface PersistedEnvelope {
+  state?: Record<string, unknown>;
+  version?: number;
+}
+
+/**
+ * Merges an incoming Zustand persist payload with whatever is currently stored
+ * in localStorage, preserving per-slice data from whichever tab has the newer
+ * sliceUpdatedAt timestamp. Prevents an older/stale browser tab editing one
+ * slice (e.g. tasks or notes) from clobbering newer projects saved by another tab.
+ */
+export function mergePersistedWorkspaceRaw(
+  existingRaw: string | null,
+  incomingRaw: string,
+): { mergedRaw: string; adoptedFromStorage: boolean } {
+  if (!existingRaw || existingRaw === incomingRaw) {
+    return { mergedRaw: incomingRaw, adoptedFromStorage: false };
+  }
+
+  try {
+    const existing = JSON.parse(existingRaw) as PersistedEnvelope;
+    const incoming = JSON.parse(incomingRaw) as PersistedEnvelope;
+
+    if (!existing?.state || !incoming?.state) {
+      return { mergedRaw: incomingRaw, adoptedFromStorage: false };
+    }
+
+    const existingTs = (existing.state.sliceUpdatedAt ?? ZERO_SLICE_TIMESTAMPS) as Partial<SliceUpdatedAt>;
+    const incomingTs = (incoming.state.sliceUpdatedAt ?? ZERO_SLICE_TIMESTAMPS) as Partial<SliceUpdatedAt>;
+
+    const mergedState: Record<string, unknown> = { ...incoming.state };
+    const mergedTs: SliceUpdatedAt = {
+      tasks: incomingTs.tasks ?? 0,
+      transactions: incomingTs.transactions ?? 0,
+      notes: incomingTs.notes ?? 0,
+      projects: incomingTs.projects ?? 0,
+    };
+
+    let adoptedFromStorage = false;
+
+    for (const slice of WORKSPACE_SLICES) {
+      const storageScore = existingTs[slice] ?? 0;
+      const incomingScore = incomingTs[slice] ?? 0;
+      if (storageScore > incomingScore && existing.state[slice] !== undefined) {
+        mergedState[slice] = existing.state[slice];
+        mergedTs[slice] = storageScore;
+        if (slice === 'projects' && existing.state.deletedProjects !== undefined) {
+          mergedState.deletedProjects = existing.state.deletedProjects;
+        }
+        adoptedFromStorage = true;
+      }
+    }
+
+    if (!adoptedFromStorage) {
+      return { mergedRaw: incomingRaw, adoptedFromStorage: false };
+    }
+
+    mergedState.sliceUpdatedAt = mergedTs;
+    const mergedEnvelope: PersistedEnvelope = {
+      ...incoming,
+      state: mergedState,
+    };
+    return {
+      mergedRaw: JSON.stringify(mergedEnvelope),
+      adoptedFromStorage: true,
+    };
+  } catch {
+    return { mergedRaw: incomingRaw, adoptedFromStorage: false };
+  }
+}
+
 const memoryFallback = new Map<string, string>();
+let lastSyncedStorageRaw: string | null = null;
+let scheduleRehydrateFromStorage: (() => void) | null = null;
+
+function readRawStorage(name: string): string | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage.getItem(name);
+    }
+  } catch {
+    // Ignore
+  }
+  return memoryFallback.get(name) ?? null;
+}
+
+function writeRawStorage(name: string, value: string): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(name, value);
+      return;
+    }
+  } catch {
+    // Ignore
+  }
+  memoryFallback.set(name, value);
+}
 
 const browserLocalStorage: StateStorage = {
   getItem: (name: string): string | null => {
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        return window.localStorage.getItem(name);
-      }
-    } catch {
-      // Ignore
+    const raw = readRawStorage(name);
+    if (name === WEB_WORKSPACE_STORAGE_KEY) {
+      lastSyncedStorageRaw = raw;
     }
-    return memoryFallback.get(name) ?? null;
+    return raw;
   },
   setItem: (name: string, value: string): void => {
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem(name, value);
-        return;
+    if (name === WEB_WORKSPACE_STORAGE_KEY) {
+      const existingRaw = readRawStorage(name);
+      const { mergedRaw, adoptedFromStorage } = mergePersistedWorkspaceRaw(
+        existingRaw,
+        value,
+      );
+      writeRawStorage(name, mergedRaw);
+      lastSyncedStorageRaw = mergedRaw;
+      if (adoptedFromStorage && scheduleRehydrateFromStorage) {
+        scheduleRehydrateFromStorage();
       }
-    } catch {
-      // Ignore
+      return;
     }
-    memoryFallback.set(name, value);
+    writeRawStorage(name, value);
   },
   removeItem: (name: string): void => {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.removeItem(name);
+        if (name === WEB_WORKSPACE_STORAGE_KEY) {
+          lastSyncedStorageRaw = null;
+        }
         return;
       }
     } catch {
       // Ignore
     }
     memoryFallback.delete(name);
+    if (name === WEB_WORKSPACE_STORAGE_KEY) {
+      lastSyncedStorageRaw = null;
+    }
   },
 };
 
@@ -506,11 +635,18 @@ const INITIAL_PROJECTS: ProjectItem[] = [
   },
 ];
 
+export interface DeletedProjectEntry {
+  project: ProjectItem;
+  deletedAt: string; // ISO timestamp
+}
+
 interface WebWorkspaceState {
   tasks: WorkTask[];
   transactions: FinanceTransaction[];
   notes: QuickNoteItem[];
   projects: ProjectItem[];
+  deletedProjects: DeletedProjectEntry[];
+  sliceUpdatedAt: SliceUpdatedAt;
   addTask: (task: Omit<WorkTask, 'id'>) => void;
   updateTask: (id: string, patch: Partial<WorkTask>) => void;
   toggleTaskStatus: (id: string) => void;
@@ -521,10 +657,14 @@ interface WebWorkspaceState {
   updateQuickNote: (id: string, patch: Partial<QuickNoteItem>) => void;
   deleteQuickNote: (id: string) => void;
   addProject: (title: string, description?: string) => ProjectItem;
-  deleteProject: (id: string) => void;
+  deleteProject: (id: string) => DeletedProjectEntry | null;
+  restoreProject: (id: string) => ProjectItem | null;
+  permanentlyDeleteProject: (id: string) => void;
+  emptyProjectTrash: () => void;
   addMindmapBranch: (projectId: string, parentNodeId: string, title?: string, subtitle?: string) => void;
   updateMindmapNode: (projectId: string, nodeId: string, patch: { title?: string; subtitle?: string }) => void;
-  deleteMindmapNode: (projectId: string, nodeId: string) => void;
+  deleteMindmapNode: (projectId: string, nodeId: string) => MindmapNode[];
+  restoreMindmapNodes: (projectId: string, nodesToRestore: MindmapNode[]) => void;
   resetWebWorkspaceDemo: () => void;
 }
 
@@ -532,22 +672,36 @@ function makeUid(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function bumpSlice(
+  prev: SliceUpdatedAt,
+  slice: WorkspaceSliceKey,
+): SliceUpdatedAt {
+  return {
+    ...prev,
+    [slice]: nextTimestamp(prev[slice] ?? 0),
+  };
+}
+
 export const useWebWorkspaceStore = create<WebWorkspaceState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       tasks: INITIAL_TASKS,
       transactions: INITIAL_TRANSACTIONS,
       notes: INITIAL_NOTES,
       projects: INITIAL_PROJECTS,
+      deletedProjects: [],
+      sliceUpdatedAt: { ...ZERO_SLICE_TIMESTAMPS },
 
       addTask: (task) =>
         set((state) => ({
           tasks: [{ ...task, id: makeUid('task') }, ...state.tasks],
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'tasks'),
         })),
 
       updateTask: (id, patch) =>
         set((state) => ({
           tasks: state.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'tasks'),
         })),
 
       toggleTaskStatus: (id) =>
@@ -562,21 +716,25 @@ export const useWebWorkspaceStore = create<WebWorkspaceState>()(
                   : 'pending';
             return { ...t, status: nextStatus };
           }),
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'tasks'),
         })),
 
       deleteTask: (id) =>
         set((state) => ({
           tasks: state.tasks.filter((t) => t.id !== id),
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'tasks'),
         })),
 
       addTransaction: (tx) =>
         set((state) => ({
           transactions: [{ ...tx, id: makeUid('tx') }, ...state.transactions],
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'transactions'),
         })),
 
       deleteTransaction: (id) =>
         set((state) => ({
           transactions: state.transactions.filter((tx) => tx.id !== id),
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'transactions'),
         })),
 
       addQuickNote: ({ title, content, folder = 'all' }) => {
@@ -590,6 +748,7 @@ export const useWebWorkspaceStore = create<WebWorkspaceState>()(
         };
         set((state) => ({
           notes: [created, ...state.notes],
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'notes'),
         }));
         return created;
       },
@@ -601,11 +760,13 @@ export const useWebWorkspaceStore = create<WebWorkspaceState>()(
               ? { ...n, ...patch, updatedAt: new Date().toISOString() }
               : n,
           ),
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'notes'),
         })),
 
       deleteQuickNote: (id) =>
         set((state) => ({
           notes: state.notes.filter((n) => n.id !== id),
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'notes'),
         })),
 
       addProject: (title, description = 'Bấm vào dự án để mở sơ đồ Mindmap chi tiết') => {
@@ -637,13 +798,53 @@ export const useWebWorkspaceStore = create<WebWorkspaceState>()(
         };
         set((state) => ({
           projects: [...state.projects, created],
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'projects'),
         }));
         return created;
       },
 
-      deleteProject: (id) =>
+      deleteProject: (id) => {
+        const target = get().projects.find((p) => p.id === id);
+        if (!target) return null;
+        const entry: DeletedProjectEntry = {
+          project: target,
+          deletedAt: new Date().toISOString(),
+        };
         set((state) => ({
           projects: state.projects.filter((p) => p.id !== id),
+          deletedProjects: [
+            entry,
+            ...state.deletedProjects.filter((d) => d.project.id !== id),
+          ].slice(0, MAX_TRASH_PROJECTS),
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'projects'),
+        }));
+        return entry;
+      },
+
+      restoreProject: (id) => {
+        const entry = get().deletedProjects.find((d) => d.project.id === id);
+        if (!entry) return null;
+        set((state) => {
+          const exists = state.projects.some((p) => p.id === id);
+          return {
+            projects: exists ? state.projects : [...state.projects, entry.project],
+            deletedProjects: state.deletedProjects.filter((d) => d.project.id !== id),
+            sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'projects'),
+          };
+        });
+        return entry.project;
+      },
+
+      permanentlyDeleteProject: (id) =>
+        set((state) => ({
+          deletedProjects: state.deletedProjects.filter((d) => d.project.id !== id),
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'projects'),
+        })),
+
+      emptyProjectTrash: () =>
+        set((state) => ({
+          deletedProjects: [],
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'projects'),
         })),
 
       addMindmapBranch: (projectId, parentNodeId, title = 'Nhánh mới', subtitle = 'Bấm để chỉnh sửa chi tiết') =>
@@ -663,6 +864,7 @@ export const useWebWorkspaceStore = create<WebWorkspaceState>()(
               ],
             };
           }),
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'projects'),
         })),
 
       updateMindmapNode: (projectId, nodeId, patch) =>
@@ -683,42 +885,165 @@ export const useWebWorkspaceStore = create<WebWorkspaceState>()(
               nodes: nextNodes,
             };
           }),
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'projects'),
         })),
 
-      deleteMindmapNode: (projectId, nodeId) =>
+      deleteMindmapNode: (projectId, nodeId) => {
+        const project = get().projects.find((p) => p.id === projectId);
+        if (!project) return [];
+
+        const targetNode = project.nodes.find((n) => n.id === nodeId);
+        if (!targetNode || targetNode.parentId === null) return [];
+
+        // Recursively collect nodeId and all its descendants
+        const toDelete = new Set<string>([nodeId]);
+        let added = true;
+        while (added) {
+          added = false;
+          for (const n of project.nodes) {
+            if (n.parentId && toDelete.has(n.parentId) && !toDelete.has(n.id)) {
+              toDelete.add(n.id);
+              added = true;
+            }
+          }
+        }
+
+        const removedNodes = project.nodes.filter(
+          (n) => toDelete.has(n.id) && n.parentId !== null,
+        );
+        if (removedNodes.length === 0) return [];
+
         set((state) => ({
           projects: state.projects.map((p) => {
             if (p.id !== projectId) return p;
-            // Recursively collect nodeId and all its descendants
-            const toDelete = new Set<string>([nodeId]);
-            let added = true;
-            while (added) {
-              added = false;
-              for (const n of p.nodes) {
-                if (n.parentId && toDelete.has(n.parentId) && !toDelete.has(n.id)) {
-                  toDelete.add(n.id);
-                  added = true;
-                }
-              }
-            }
             return {
               ...p,
               nodes: p.nodes.filter((n) => !toDelete.has(n.id) || n.parentId === null),
             };
           }),
-        })),
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'projects'),
+        }));
+
+        return removedNodes;
+      },
+
+      restoreMindmapNodes: (projectId, nodesToRestore) => {
+        if (nodesToRestore.length === 0) return;
+        set((state) => ({
+          projects: state.projects.map((p) => {
+            if (p.id !== projectId) return p;
+            const existingIds = new Set(p.nodes.map((n) => n.id));
+            const uniqueNewNodes = nodesToRestore.filter((n) => !existingIds.has(n.id));
+            if (uniqueNewNodes.length === 0) return p;
+            return {
+              ...p,
+              nodes: [...p.nodes, ...uniqueNewNodes],
+            };
+          }),
+          sliceUpdatedAt: bumpSlice(state.sliceUpdatedAt, 'projects'),
+        }));
+      },
 
       resetWebWorkspaceDemo: () =>
-        set({
+        set((state) => ({
           tasks: INITIAL_TASKS,
           transactions: INITIAL_TRANSACTIONS,
           notes: INITIAL_NOTES,
           projects: INITIAL_PROJECTS,
-        }),
+          deletedProjects: [],
+          sliceUpdatedAt: {
+            tasks: nextTimestamp(state.sliceUpdatedAt.tasks),
+            transactions: nextTimestamp(state.sliceUpdatedAt.transactions),
+            notes: nextTimestamp(state.sliceUpdatedAt.notes),
+            projects: nextTimestamp(state.sliceUpdatedAt.projects),
+          },
+        })),
     }),
     {
-      name: 'notein-web-workspace-v1',
+      name: WEB_WORKSPACE_STORAGE_KEY,
       storage: createJSONStorage(() => browserLocalStorage),
+      partialize: (state) => ({
+        tasks: state.tasks,
+        transactions: state.transactions,
+        notes: state.notes,
+        projects: state.projects,
+        deletedProjects: state.deletedProjects,
+        sliceUpdatedAt: state.sliceUpdatedAt,
+      }),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ?? {}) as Partial<WebWorkspaceState>;
+        return {
+          ...currentState,
+          ...persisted,
+          deletedProjects: Array.isArray(persisted.deletedProjects)
+            ? persisted.deletedProjects
+            : currentState.deletedProjects,
+          sliceUpdatedAt: {
+            ...ZERO_SLICE_TIMESTAMPS,
+            ...(persisted.sliceUpdatedAt ?? {}),
+          },
+        };
+      },
     },
   ),
 );
+
+/**
+ * Rehydrates the store if another browser tab updated localStorage since the
+ * last read/write in this tab.
+ */
+export function syncWebWorkspaceFromStorage(): boolean {
+  const currentRaw = readRawStorage(WEB_WORKSPACE_STORAGE_KEY);
+  if (currentRaw === null || currentRaw === lastSyncedStorageRaw) {
+    return false;
+  }
+  lastSyncedStorageRaw = currentRaw;
+  void useWebWorkspaceStore.persist.rehydrate();
+  return true;
+}
+
+scheduleRehydrateFromStorage = () => {
+  queueMicrotask(() => {
+    void useWebWorkspaceStore.persist.rehydrate();
+  });
+};
+
+// Cross-tab synchronization on Web: keeps every open browser tab in sync and
+// guarantees a background/older tab updates before the user interacts with it.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  const globalKey = '__noteinWebWorkspaceSyncCleanup__';
+  const win = window as unknown as Record<string, (() => void) | undefined>;
+  if (typeof win[globalKey] === 'function') {
+    win[globalKey]?.();
+  }
+
+  const handleStorageEvent = (event: StorageEvent) => {
+    if (event.key === WEB_WORKSPACE_STORAGE_KEY || event.key === null) {
+      syncWebWorkspaceFromStorage();
+    }
+  };
+
+  const handleWindowFocus = () => {
+    syncWebWorkspaceFromStorage();
+  };
+
+  const handleVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      syncWebWorkspaceFromStorage();
+    }
+  };
+
+  window.addEventListener('storage', handleStorageEvent);
+  window.addEventListener('focus', handleWindowFocus);
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  }
+
+  win[globalKey] = () => {
+    window.removeEventListener('storage', handleStorageEvent);
+    window.removeEventListener('focus', handleWindowFocus);
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
+  };
+}

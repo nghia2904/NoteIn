@@ -14,9 +14,15 @@ import type { HealthMaintenanceState, HealthPartId, HealthRecordSource } from '.
 import { HOME_ITEM_IDS } from '../home/catalog';
 import { createHomeItemState, localHomeDateKey } from '../home/engine';
 import type { HomeItemId, HomeMaintenanceState, HomeRecordSource, HomeStatus } from '../home/types';
-import { EXPENSE_PRESET_IDS } from '../expenses/catalog';
+import { EXPENSE_PRESET_IDS, MANUAL_CATEGORY_IDS } from '../expenses/catalog';
 import { emptyMonthlyExpensesState } from '../expenses/engine';
-import type { ExpensePresetId, MonthlyExpenseItem, MonthlyExpensesState } from '../expenses/types';
+import type {
+  ExpensePresetId,
+  ExpenseTransaction,
+  ManualCategoryId,
+  MonthlyExpenseItem,
+  MonthlyExpensesState,
+} from '../expenses/types';
 
 export type ThemeMode = 'light' | 'dark';
 export type LockScreenLayout = 'single' | 'compact';
@@ -209,6 +215,7 @@ function sanitizeMonthlyExpenses(value: unknown): MonthlyExpensesState {
   if (!value || typeof value !== 'object') return emptyMonthlyExpensesState();
   const raw = value as Partial<MonthlyExpensesState>;
   const validPresets = new Set<string>(EXPENSE_PRESET_IDS);
+  const validCategories = new Set<string>(MANUAL_CATEGORY_IDS);
   const items: MonthlyExpenseItem[] = Array.isArray(raw.items)
     ? raw.items
         .filter(
@@ -244,8 +251,36 @@ function sanitizeMonthlyExpenses(value: unknown): MonthlyExpensesState {
           updatedAt: validDate(entry.updatedAt) ? entry.updatedAt : new Date().toISOString(),
         }))
     : [];
+  const transactions: ExpenseTransaction[] = Array.isArray(raw.transactions)
+    ? raw.transactions
+        .filter(
+          (tx): tx is ExpenseTransaction =>
+            !!tx &&
+            typeof tx === 'object' &&
+            typeof tx.id === 'string' &&
+            (tx.type === 'expense' || tx.type === 'income') &&
+            typeof tx.amount === 'number' &&
+            Number.isInteger(tx.amount) &&
+            tx.amount > 0 &&
+            validLocalDate(tx.date),
+        )
+        .map((tx) => ({
+          id: tx.id,
+          type: tx.type,
+          categoryId: (validCategories.has(tx.categoryId)
+            ? tx.categoryId
+            : tx.type === 'income'
+              ? 'income_other'
+              : 'food') as ManualCategoryId,
+          amount: tx.amount,
+          date: tx.date,
+          note: typeof tx.note === 'string' ? tx.note.trim() : '',
+          createdAt: validDate(tx.createdAt) ? tx.createdAt : new Date().toISOString(),
+        }))
+    : [];
   return {
     items,
+    transactions,
     updatedAt: validDate(raw.updatedAt) ? raw.updatedAt : new Date().toISOString(),
   };
 }

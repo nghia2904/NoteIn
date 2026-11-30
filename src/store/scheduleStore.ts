@@ -11,6 +11,9 @@ import { getVehicleModel } from '../maintenance/catalog';
 import { HEALTH_PART_IDS } from '../health/catalog';
 import { createHealthItemRecord, localDateKey } from '../health/engine';
 import type { HealthMaintenanceState, HealthPartId, HealthRecordSource } from '../health/types';
+import { HOME_ITEM_IDS } from '../home/catalog';
+import { createHomeItemState, localHomeDateKey } from '../home/engine';
+import type { HomeItemId, HomeMaintenanceState, HomeRecordSource, HomeStatus } from '../home/types';
 
 export type ThemeMode = 'light' | 'dark';
 export type LockScreenLayout = 'single' | 'compact';
@@ -137,6 +140,68 @@ function sanitizeMaintenance(value: unknown): VehicleMaintenanceState | null {
   return { modelId: model.id, odo, dustFlood: level(raw.dustFlood), heavyLoad: level(raw.heavyLoad), configuredAt: validDate(raw.configuredAt) ? raw.configuredAt : new Date(0).toISOString(), lastOdoAt: validDate(raw.lastOdoAt) ? raw.lastOdoAt : new Date(0).toISOString(), odoHistory: Array.isArray(raw.odoHistory) ? raw.odoHistory.filter((entry): entry is { odo: number; at: string } => !!entry && typeof entry.odo === 'number' && Number.isInteger(entry.odo) && entry.odo >= 0 && validDate(entry.at)) : [], defaultMonthlyKm: Number.isInteger(defaultMonthlyKm) && defaultMonthlyKm >= 100 ? defaultMonthlyKm : 1000, remindIntervalKm: Number.isInteger(remindIntervalKm) && remindIntervalKm >= 100 ? remindIntervalKm : 500, partStates };
 }
 
+function sanitizeHomeMaintenance(value: unknown): HomeMaintenanceState | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Partial<HomeMaintenanceState>;
+  if (!raw.items || typeof raw.items !== 'object') return null;
+  const today = localHomeDateKey();
+  const validSources = new Set<HomeRecordSource>(['exact', 'estimated', 'unknown']);
+  const validStatuses = new Set<HomeStatus>(['ok', 'warning', 'danger', 'overdue']);
+  const rawItems = raw.items as Partial<Record<HomeItemId, HomeMaintenanceState['items'][HomeItemId]>>;
+  const items = Object.fromEntries(
+    HOME_ITEM_IDS.map((id) => {
+      const entry = rawItems[id];
+      if (!entry || typeof entry !== 'object') {
+        return [id, createHomeItemState(id, 'unknown', true, today)];
+      }
+      const source: HomeRecordSource = validSources.has(entry.source) ? entry.source : 'unknown';
+      const fallback = createHomeItemState(id, source, entry.enabled !== false, today);
+      const history = Array.isArray(entry.history)
+        ? entry.history
+            .filter(
+              (rec) =>
+                !!rec &&
+                typeof rec === 'object' &&
+                validDate(rec.at) &&
+                (rec.action === 'done' || rec.action === 'check') &&
+                validStatuses.has(rec.status),
+            )
+            .slice(0, 3)
+        : [];
+      return [
+        id,
+        {
+          itemId: id,
+          enabled: entry.enabled !== false,
+          source,
+          lastDoneDate: validLocalDate(entry.lastDoneDate)
+            ? entry.lastDoneDate
+            : fallback.lastDoneDate,
+          assumedElapsedDays:
+            typeof entry.assumedElapsedDays === 'number' &&
+            Number.isFinite(entry.assumedElapsedDays) &&
+            entry.assumedElapsedDays >= 0
+              ? Math.round(entry.assumedElapsedDays)
+              : fallback.assumedElapsedDays,
+          doneCount:
+            typeof entry.doneCount === 'number' &&
+            Number.isInteger(entry.doneCount) &&
+            entry.doneCount >= 0
+              ? entry.doneCount
+              : 0,
+          history,
+          updatedAt: validDate(entry.updatedAt) ? entry.updatedAt : fallback.updatedAt,
+        },
+      ];
+    }),
+  ) as HomeMaintenanceState['items'];
+  return {
+    items,
+    createdAt: validDate(raw.createdAt) ? raw.createdAt : new Date().toISOString(),
+    updatedAt: validDate(raw.updatedAt) ? raw.updatedAt : new Date().toISOString(),
+  };
+}
+
 interface ScheduleState {
   dailies: DailyTemplate[];
   events: EventItem[];
@@ -149,6 +214,7 @@ interface ScheduleState {
   wallpaperIndex: number;
   vehicleMaintenance: VehicleMaintenanceState | null;
   healthMaintenance: HealthMaintenanceState | null;
+  homeMaintenance: HomeMaintenanceState | null;
   androidWidgetEnabled: boolean;
   hasHydrated: boolean;
   setDailies: (dailies: DailyTemplate[]) => void;
@@ -162,6 +228,7 @@ interface ScheduleState {
   setWallpaperIndex: (index: number) => void;
   setVehicleMaintenance: (maintenance: VehicleMaintenanceState | null) => void;
   setHealthMaintenance: (maintenance: HealthMaintenanceState | null) => void;
+  setHomeMaintenance: (maintenance: HomeMaintenanceState | null) => void;
   setAndroidWidgetEnabled: (enabled: boolean) => void;
   setHasHydrated: (hasHydrated: boolean) => void;
   resetDemoData: () => void;
@@ -181,6 +248,7 @@ export const useScheduleStore = create<ScheduleState>()(
       wallpaperIndex: 0,
       vehicleMaintenance: null,
       healthMaintenance: null,
+      homeMaintenance: null,
       androidWidgetEnabled: true,
       hasHydrated: false,
       setDailies: (dailies) => set({ dailies }),
@@ -201,6 +269,7 @@ export const useScheduleStore = create<ScheduleState>()(
       setWallpaperIndex: (wallpaperIndex) => set({ wallpaperIndex }),
       setVehicleMaintenance: (vehicleMaintenance) => set({ vehicleMaintenance }),
       setHealthMaintenance: (healthMaintenance) => set({ healthMaintenance }),
+      setHomeMaintenance: (homeMaintenance) => set({ homeMaintenance }),
       setAndroidWidgetEnabled: (androidWidgetEnabled) => set({ androidWidgetEnabled }),
       setHasHydrated: (hasHydrated) => set({ hasHydrated }),
       resetDemoData: () => {
@@ -214,7 +283,7 @@ export const useScheduleStore = create<ScheduleState>()(
     }),
     {
       name: 'notein-personal-schedule-v1',
-      version: 5,
+      version: 6,
       storage: createJSONStorage(() => storage),
       migrate: (persisted) => ({
         ...(persisted as Partial<ScheduleState>),
@@ -223,6 +292,9 @@ export const useScheduleStore = create<ScheduleState>()(
         ),
         healthMaintenance: hydrateHealthState(
           (persisted as { healthMaintenance?: unknown })?.healthMaintenance,
+        ),
+        homeMaintenance: sanitizeHomeMaintenance(
+          (persisted as { homeMaintenance?: unknown })?.homeMaintenance,
         ),
       }),
       onRehydrateStorage: () => (state) => state?.setHasHydrated(true),
@@ -238,6 +310,7 @@ export const useScheduleStore = create<ScheduleState>()(
         wallpaperIndex: state.wallpaperIndex,
         vehicleMaintenance: state.vehicleMaintenance,
         healthMaintenance: state.healthMaintenance,
+        homeMaintenance: state.homeMaintenance,
         androidWidgetEnabled: state.androidWidgetEnabled,
       }),
     },

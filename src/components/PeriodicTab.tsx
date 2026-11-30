@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { formatFullVnd, getTotalMonthlyAmount } from '../expenses/engine';
+import { formatFullVnd, getMonthlyLedgerReport } from '../expenses/engine';
 import {
   bmiCategoryLabel,
   calculateBmi,
@@ -64,10 +64,16 @@ export function PeriodicTab() {
       })()
     : 'Chưa thiết lập';
 
+  const now = new Date();
+  const currentMonthExpenses = getMonthlyLedgerReport(
+    monthlyExpenses,
+    now.getFullYear(),
+    now.getMonth(),
+  );
   const expensesSummary =
-    monthlyExpenses.items.length > 0
-      ? `${monthlyExpenses.items.length} khoản · ${formatFullVnd(getTotalMonthlyAmount(monthlyExpenses.items))}/tháng`
-      : 'Chưa có khoản chi nào';
+    currentMonthExpenses.totalExpense > 0 || currentMonthExpenses.totalIncome > 0
+      ? `Tháng ${now.getMonth() + 1}: Chi -${formatFullVnd(currentMonthExpenses.totalExpense)}`
+      : 'Ghi chi tiêu, lịch, báo cáo & định kỳ';
 
   if (!hasHydrated) {
     return (
@@ -149,7 +155,7 @@ export function PeriodicTab() {
           </View>
           <View style={styles.cardText}>
             <Text style={[styles.cardTitle, dark && styles.textDark]}>
-              Chi phí hằng tháng
+              Chi phí
             </Text>
             <Text style={[styles.cardSub, dark && styles.subDark]}>
               {expensesSummary}

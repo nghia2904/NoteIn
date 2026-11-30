@@ -66,7 +66,8 @@ export async function clearAllNotifications(): Promise<void> {
         (item) =>
           !item.identifier.startsWith('notein.maintenance.') &&
           !item.identifier.startsWith('notein.health.') &&
-          !item.identifier.startsWith('notein.home.'),
+          !item.identifier.startsWith('notein.home.') &&
+          !item.identifier.startsWith('notein.expenses.'),
       )
       .map((item) => Notifications.cancelScheduledNotificationAsync(item.identifier).catch(() => {})),
   );

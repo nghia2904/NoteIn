@@ -53,7 +53,7 @@ export interface LockScreenPayload {
 
 /**
  * Clears legacy schedule notifications on iOS without touching Android notifications
- * or active vehicle maintenance ODO reminders.
+ * or active periodic reminders (vehicle, health, home).
  */
 export async function clearAllNotifications(): Promise<void> {
   if (Platform.OS !== 'ios') return;
@@ -62,7 +62,13 @@ export async function clearAllNotifications(): Promise<void> {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   await Promise.all(
     scheduled
-      .filter((item) => !item.identifier.startsWith('notein.maintenance.'))
+      .filter(
+        (item) =>
+          !item.identifier.startsWith('notein.maintenance.') &&
+          !item.identifier.startsWith('notein.health.') &&
+          !item.identifier.startsWith('notein.home.') &&
+          !item.identifier.startsWith('notein.expenses.'),
+      )
       .map((item) => Notifications.cancelScheduledNotificationAsync(item.identifier).catch(() => {})),
   );
 }
